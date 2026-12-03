@@ -92,6 +92,8 @@ begin
         try
           Check(Obj.GetValue<Integer>('count') = 0, 'Completed reminder excluded from active count');
           Check(Obj.GetValue<Integer>('dueCount') = 0, 'Completed reminder not active due');
+          Check(Obj.GetValue<Integer>('futureCount') = 0, 'Completed reminder excluded from future');
+          Check(Obj.GetValue<Integer>('completedCount') = 1, 'Completed reminder count');
         finally Obj.Free; end;
         Body := TStringStream.Create('{"mailNotesId":"' + ID + '","content":"HTTP workflow","links":"[]","expectedRevision":2,"reminderUtc":"2099-01-01T10:00:00Z","imageUploads":[]}', TEncoding.UTF8);
         Stage := 'POST at test line 57';
@@ -102,6 +104,8 @@ begin
         try
           Check(Obj.GetValue<Integer>('count') = 0, 'Future reminder on completed note inactive');
           Check(Obj.GetValue<Integer>('dueCount') = 0, 'Future reminder is not due');
+          Check(Obj.GetValue<Integer>('futureCount') = 0, 'Completed future reminder is inactive');
+          Check(Obj.GetValue<Integer>('completedCount') = 1, 'Completed count preserved with future date');
         finally Obj.Free; end;
         Stage := 'GET at test line 64';
         Response := Client.Get('http://127.0.0.1:48580/search?q=&reminders=1');
@@ -175,6 +179,35 @@ begin
             Check(Obj.GetValue<Integer>('count') = Expected, 'Menu state with favorite AND ' + State);
           finally Obj.Free; end;
         end;
+        Stage := 'Versions API';
+        Response:=Client.Get('http://127.0.0.1:48580/versioning');Obj:=TJSONObject.ParseJSONValue(Response) as TJSONObject;
+        try Check(not Obj.GetValue<Boolean>('enabled'),'versions opt-in defaults off');Check(Obj.GetValue<Integer>('maxVersionsPerNote')=50,'version count default');finally Obj.Free;end;
+        var Params:=TStringList.Create;
+        try
+          Client.Request.ContentType:='application/x-www-form-urlencoded';Params.Values['enabled']:='1';
+          Response:=Client.Post('http://127.0.0.1:48580/versioning',Params);Params.Clear;
+          Params.Values['mailNotesId']:=ID;Params.Values['sessionId']:='http-version-session';Client.Post('http://127.0.0.1:48580/note/versions/begin',Params);
+          Response:=Client.Get('http://127.0.0.1:48580/note?mailNotesId='+ID);Obj:=TJSONObject.ParseJSONValue(Response) as TJSONObject;
+          var Revision:Int64;var Original:string;
+          try Revision:=Obj.GetValue<Int64>('revision');Original:=Obj.GetValue<string>('content');finally Obj.Free;end;
+          for var J:=1 to 3 do begin
+            Client.Request.ContentType:='application/json';Body:=TStringStream.Create('{"mailNotesId":"'+ID+'","content":"Version '+J.ToString+'","links":"[]","expectedRevision":'+Revision.ToString+',"historySessionId":"http-version-session","imageUploads":[]}',TEncoding.UTF8);
+            try Response:=Client.Post('http://127.0.0.1:48580/note',Body);finally Body.Free;end;Inc(Revision);
+          end;
+          Client.Request.ContentType:='application/x-www-form-urlencoded';Params.Clear;Params.Values['sessionId']:='http-version-session';Client.Post('http://127.0.0.1:48580/note/versions/close',Params);
+          Response:=Client.Get('http://127.0.0.1:48580/note/versions?mailNotesId='+ID);Obj:=TJSONObject.ParseJSONValue(Response) as TJSONObject;
+          var Version:string;
+          try var Versions:=Obj.GetValue<TJSONArray>('versions');Check(Versions.Count=1,'three autosaves make one historical checkpoint');Version:=Versions.Items[0].GetValue<string>('id');finally Obj.Free;end;
+          Response:=Client.Get('http://127.0.0.1:48580/note/versions/item?mailNotesId='+ID+'&versionId='+Version);Obj:=TJSONObject.ParseJSONValue(Response) as TJSONObject;
+          try Check(Obj.GetValue<TJSONObject>('snapshot').GetValue<string>('content')=Original,'historical payload loaded separately');finally Obj.Free;end;
+          Params.Clear;Params.Values['mailNotesId']:=ID;Params.Values['versionId']:=Version;Params.Values['expectedRevision']:=Revision.ToString;Client.Post('http://127.0.0.1:48580/note/versions/restore',Params);
+          Response:=Client.Get('http://127.0.0.1:48580/note?mailNotesId='+ID);Obj:=TJSONObject.ParseJSONValue(Response) as TJSONObject;
+          try Check(Obj.GetValue<string>('content')=Original,'HTTP version restore roundtrip');finally Obj.Free;end;
+          Params.Clear;Params.Values['enabled']:='0';Client.Post('http://127.0.0.1:48580/versioning',Params);
+          Response:=Client.Get('http://127.0.0.1:48580/note/versions?mailNotesId='+ID);Obj:=TJSONObject.ParseJSONValue(Response) as TJSONObject;
+          try Check(Obj.GetValue<TJSONArray>('versions').Count>=2,'disabling preserves prior and restored state');finally Obj.Free;end;
+        finally Params.Free;end;
+        Writeln('PASS HTTP version settings, one checkpoint per edit, list, restore and opt-out preservation');
         Writeln('PASS HTTP first save, roundtrip, due search, completion, preserved reminder, invalid date and atomic revision');
       finally Client.Free; Server.Free; end;
     finally DB.Free; end;

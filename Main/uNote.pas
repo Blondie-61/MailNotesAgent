@@ -7,6 +7,7 @@ type
   public
     ID: Integer;
     Revision: Int64;
+    HistorySessionID: string;
     ReminderUTC: string;
     CompletedUTC: string;
     MailNotesID: string;

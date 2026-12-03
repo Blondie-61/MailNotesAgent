@@ -8,6 +8,15 @@ begin
   if not Condition then raise Exception.Create(Message);
 end;
 
+procedure CheckCounts(DB: TDatabase; Active, Due, Future, Completed: Integer);
+var Counts: TReminderCounts;
+begin
+  Counts := DB.ReminderCounts;
+  Check((Counts.Active = Active) and (Counts.Due = Due) and
+    (Counts.Future = Future) and (Counts.Completed = Completed), 'Reminder counter states');
+  Check(Counts.Active = Counts.Due + Counts.Future, 'Open count must equal due + future');
+end;
+
 var
   DB: TDatabase;
   N, Stale: TNote;
@@ -24,6 +33,7 @@ begin
     try
       DB.Open;
       Check(DB.CountDueNotes = 0, 'Migration with no reminder');
+      CheckCounts(DB,0,0,0,0);
       N := TNote.Create('<workflow-test@example.invalid>');
       try
         N.Content := 'Workflow test';
@@ -35,6 +45,7 @@ begin
         N.Free;
       end;
       Check(DB.CountDueNotes = 1, 'Past reminder must be due');
+      CheckCounts(DB,1,1,0,0);
       Notifications := 0;
       try
         DB.NotifyDueReminders(procedure(Count: Integer) begin raise Exception.Create('Simulated delivery failure'); end);
@@ -61,6 +72,7 @@ begin
         DB.Save(N, N.Revision, nil);
         Check(DB.CountDueNotes = 0, 'Completed WVL is inactive');
         Check(DB.CountReminders = 0, 'Completed WVL excluded from active count');
+        CheckCounts(DB,0,0,0,1);
         DB.NotifyDueReminders(procedure(Count: Integer) begin Inc(Notifications, Count); end);
         Check(Notifications = 1, 'Completed WVL must not notify');
         N.CompletedUTC := '';
@@ -106,8 +118,10 @@ begin
       finally N.Free; end;
       Check(DB.CountDueNotes = 0, 'Future reminder not due');
       Check(DB.CountReminders = 1, 'Future reminder must remain counted');
+      CheckCounts(DB,1,0,1,0);
       DB.RestoreBackup(BackupFile);
       Check(DB.CountDueNotes = 1, 'Restore keeps reminder');
+      CheckCounts(DB,1,1,0,0);
       Check(Length(DB.FileLinks(ID)) = 1, 'Restore keeps file links');
       DB.NotifyDueReminders(procedure(Count: Integer) begin Inc(Notifications, Count); end);
       Check(Notifications = 2, 'Restore keeps notification state');
@@ -117,6 +131,7 @@ begin
         DB.Save(N, N.Revision, nil);
       finally N.Free; end;
       Check(DB.CountDueNotes = 0, 'Removed reminder not due');
+      CheckCounts(DB,0,0,0,0);
       DB.DeleteFileLink(ID, DB.FileLinks(ID)[0].ID);
       Check(Length(DB.FileLinks(ID)) = 0, 'Remove file link');
       N := DB.FindByMailNotesID(ID);

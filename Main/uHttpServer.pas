@@ -26,7 +26,7 @@ uses
   OpenSSLAPI,
 {$ENDIF}
 
-  uDatabase,
+  uDatabase, uNoteHistory,
   uNote,
   uLinkBuffer,
   uRepairQueue,
@@ -70,6 +70,7 @@ type
 
     procedure HandleFileLinks(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandlePing(AResponseInfo: TIdHTTPResponseInfo);
+    procedure HandleHistory(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleVersion(AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleStats(AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleDatabasePathGet(AResponseInfo: TIdHTTPResponseInfo);
@@ -343,6 +344,8 @@ begin
   // die gemeinsame Datenbank zugreifen kann.
   TMonitor.Enter(FDatabaseLock);
   try
+    if SameText(ARequestInfo.Document,'/versioning') or ARequestInfo.Document.StartsWith('/note/versions') then
+    begin HandleHistory(ARequestInfo,AResponseInfo);Exit;end;
     if SameText(ARequestInfo.Command, 'POST') then
     begin
       if SameText(ARequestInfo.Document, '/note') then
@@ -502,8 +505,12 @@ begin
   else if SameText(ARequestInfo.Document, '/backlinks') then
     HandleBacklinks(ARequestInfo, AResponseInfo)
   else if SameText(ARequestInfo.Document, '/reminders/count') then
-    SendJson(AResponseInfo, '{"count":' + FDatabase.CountReminders.ToString +
-      ',"dueCount":' + FDatabase.CountDueNotes.ToString + '}')
+  begin
+    var Counts := FDatabase.ReminderCounts;
+    SendJson(AResponseInfo, '{"count":' + Counts.Active.ToString +
+      ',"dueCount":' + Counts.Due.ToString + ',"futureCount":' + Counts.Future.ToString +
+      ',"completedCount":' + Counts.Completed.ToString + '}');
+  end
   else if SameText(ARequestInfo.Document, '/search') then
     HandleSearch(ARequestInfo, AResponseInfo)
   else if SameText(ARequestInfo.Document, '/favorites') then
@@ -657,13 +664,52 @@ begin
   end;
 end;
 
+procedure THttpServer.HandleHistory(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+var MailID,Session,Version,Action,P,Media,Hash:string;ID:Integer;varExpectedHistoryRevision:Int64;V:TJSONValue;Images:TJSONArray;E:TJSONValue;Bytes:TBytes;Stream:TMemoryStream;
+begin
+  try
+    if SameText(ARequestInfo.Document,'/versioning') then begin
+      if SameText(ARequestInfo.Command,'POST') then begin
+        P:=ARequestInfo.Params.Values['enabled'];if (P<>'0') and (P<>'1') then begin SendJson(AResponseInfo,'{"error":"invalid_enabled"}',400);Exit;end;
+        if P='0' then FDatabase.History.Suspend;
+        TNoteHistory.SetEnabled(P='1');
+      end else if not SameText(ARequestInfo.Command,'GET') then begin SendJson(AResponseInfo,'{"error":"method_not_allowed"}',405);Exit;end;
+      SendJson(AResponseInfo,TNoteHistory.Settings.Json);Exit;
+    end;
+    Session:=ARequestInfo.Params.Values['sessionId'];MailID:=ARequestInfo.Params.Values['mailNotesId'];Version:=ARequestInfo.Params.Values['versionId'];
+    if SameText(ARequestInfo.Document,'/note/versions/close') and SameText(ARequestInfo.Command,'POST') then begin FDatabase.History.Finish(Session);SendJson(AResponseInfo,'{"closed":true}');Exit;end;
+    ID:=FDatabase.History.NoteID(MailID);if ID=0 then begin SendJson(AResponseInfo,'{"error":"note_not_found"}',404);Exit;end;
+    if SameText(ARequestInfo.Document,'/note/versions/current') and SameText(ARequestInfo.Command,'GET') then begin SendJson(AResponseInfo,FDatabase.History.Current(ID));Exit;end;
+    if SameText(ARequestInfo.Document,'/note/versions') and SameText(ARequestInfo.Command,'GET') then begin SendJson(AResponseInfo,'{"versions":'+FDatabase.History.List(ID)+'}');Exit;end;
+    if SameText(ARequestInfo.Document,'/note/versions/item') and SameText(ARequestInfo.Command,'GET') then begin SendJson(AResponseInfo,'{"snapshot":'+FDatabase.History.Payload(ID,Version)+'}');Exit;end;
+    if SameText(ARequestInfo.Document,'/note/versions/image') and SameText(ARequestInfo.Command,'GET') then begin
+      V:=TJSONObject.ParseJSONValue(FDatabase.History.Payload(ID,Version));Hash:='';
+      try Images:=TJSONObject(V).GetValue<TJSONArray>('images');for E in Images do if SameText(E.GetValue<string>('imageId'),ARequestInfo.Params.Values['imageId']) then Hash:=E.GetValue<string>('hash');finally V.Free;end;
+      if (Hash='') or not FDatabase.History.Image(Hash,Media,Bytes) then begin SendJson(AResponseInfo,'{"error":"image_not_found"}',404);Exit;end;
+      Stream:=TMemoryStream.Create;if Length(Bytes)>0 then Stream.WriteBuffer(Bytes,Length(Bytes));Stream.Position:=0;
+      AResponseInfo.ContentType:=Media;AResponseInfo.ContentStream:=Stream;AResponseInfo.FreeContentStream:=True;AResponseInfo.ResponseNo:=200;Exit;
+    end;
+    if not SameText(ARequestInfo.Command,'POST') then begin SendJson(AResponseInfo,'{"error":"method_not_allowed"}',405);Exit;end;
+    if SameText(ARequestInfo.Document,'/note/versions/begin') then FDatabase.History.BeginEdit(ID,Session,FDatabase.History.Capture(ID))
+    else if SameText(ARequestInfo.Document,'/note/versions/touch') then FDatabase.History.Touch(ID,Session)
+    else if SameText(ARequestInfo.Document,'/note/versions/restore') then begin
+      if not TryStrToInt64(ARequestInfo.Params.Values['expectedRevision'],varExpectedHistoryRevision) then raise Exception.Create('invalid_revision');
+      FDatabase.RestoreNoteVersion(MailID,Version,varExpectedHistoryRevision);Inc(FFileLinkGeneration);
+    end else begin SendJson(AResponseInfo,'{"error":"not_found"}',404);Exit;end;
+    SendJson(AResponseInfo,'{"ok":true}');
+  except
+    on E:ENoteImageConflict do SendJson(AResponseInfo,'{"error":"revision_conflict"}',409);
+    on E:Exception do SendJson(AResponseInfo,'{"error":"'+JsonEscape(E.Message)+'"}',400);
+  end;
+end;
+
 procedure THttpServer.HandleVersion(AResponseInfo: TIdHTTPResponseInfo);
 begin
   SendJson(
     AResponseInfo,
     '{' +
     '"name":"MailNotesAgent",' +
-    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true},' +
+    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true,"noteVersions":true},' +
     '"debugEnabled":' + LowerCase(BoolToStr(TMNDiagnostics.DebugEnabled, True)) + ',' +
     '"version":"' + JsonEscape(TAppInfo.Version) + '",' +
     '"platform":"' + JsonEscape(TAppInfo.PlatformName) + '",' +
@@ -851,7 +897,8 @@ begin
   try
     if not Assigned(Note) then
     begin
-      SendJson(AResponseInfo, '{"found":false,"revision":0}');
+      if (MailNotesID='') and (MessageID<>'') then MailNotesID:=FDatabase.History.MailIDForMessage(MessageID);
+      SendJson(AResponseInfo, '{"found":false,"revision":0,"mailNotesId":"'+JsonEscape(MailNotesID)+'"}');
       Exit;
     end;
 
@@ -1126,6 +1173,7 @@ begin
             );
         end;
 
+        Note.HistorySessionID:=ReadString('historySessionId');
         FDatabase.Save(Note, ExpectedRevision, Uploads);
 
         SendJson(

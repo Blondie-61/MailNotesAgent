@@ -61,3 +61,8 @@ PRAGMA foreign_key_check;
 
 -- Wiedervorlage und Erledigt-Status ab Schema 8
 SELECT ID, ReminderUTC, CompletedUTC, ReminderNotifiedUTC FROM Note LIMIT 10;
+
+-- Versioning schema and shared-image reference checks
+SELECT * FROM SchemaInfo;
+PRAGMA foreign_key_check;
+SELECT COUNT(*) AS HistoricalVersions FROM NoteHistoryVersion;

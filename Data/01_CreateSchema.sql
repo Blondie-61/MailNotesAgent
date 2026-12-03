@@ -12,7 +12,7 @@ CREATE TABLE SchemaInfo
 );
 
 INSERT INTO SchemaInfo (SchemaVersion, CreatedUTC)
-VALUES (9, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
+VALUES (12, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
 
 -- Fachliche Identitaet einer E-Mail in MailNotes.
 -- MailNotesID bleibt stabil; Outlook-IDs duerfen sich beim Verschieben aendern.
@@ -311,3 +311,18 @@ CREATE TABLE NoteFileLink (
     UNIQUE (NoteID, Platform, Path),
     FOREIGN KEY (NoteID) REFERENCES Note(ID) ON DELETE CASCADE
 );
+
+-- Opt-in note history: shared image pool, sessions and historical states.
+CREATE TABLE IF NOT EXISTS NoteHistoryBlob (Hash TEXT PRIMARY KEY, MediaType TEXT NOT NULL, ImageData BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS NoteHistoryVersion (ID TEXT PRIMARY KEY, NoteID INTEGER NOT NULL REFERENCES Note(ID) ON DELETE CASCADE, SessionID TEXT NOT NULL, CreatedUTC TEXT NOT NULL, Payload TEXT NOT NULL, UNIQUE(NoteID,SessionID));
+CREATE INDEX IF NOT EXISTS IX_NoteHistoryVersion_Note ON NoteHistoryVersion(NoteID,CreatedUTC);
+CREATE TABLE IF NOT EXISTS NoteHistorySession (NoteID INTEGER NOT NULL REFERENCES Note(ID) ON DELETE CASCADE, SessionID TEXT NOT NULL, Baseline TEXT NOT NULL, CurrentPayload TEXT NOT NULL, Closed INTEGER NOT NULL DEFAULT 0, TouchedUTC TEXT NOT NULL, PRIMARY KEY(NoteID,SessionID));
+CREATE TABLE IF NOT EXISTS NoteHistoryClose (SessionID TEXT PRIMARY KEY, ClosedUTC TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS NoteHistoryBlobRef (Owner TEXT NOT NULL, Hash TEXT NOT NULL REFERENCES NoteHistoryBlob(Hash), PRIMARY KEY(Owner,Hash));
+
+CREATE INDEX IF NOT EXISTS IX_NoteHistorySession_Lease ON NoteHistorySession(Closed,TouchedUTC);
+CREATE INDEX IF NOT EXISTS IX_NoteHistorySession_Session ON NoteHistorySession(SessionID);
+
+CREATE TABLE IF NOT EXISTS NoteHistoryNumber (NoteID INTEGER PRIMARY KEY REFERENCES Note(ID) ON DELETE CASCADE, Number INTEGER NOT NULL, PayloadHash TEXT NOT NULL, FinalizedUTC TEXT NOT NULL, LastSession TEXT NOT NULL DEFAULT '', PreviousNumber INTEGER NOT NULL DEFAULT 0, PreviousHash TEXT NOT NULL DEFAULT '', PreviousUTC TEXT NOT NULL DEFAULT '');
+
+CREATE TABLE IF NOT EXISTS NoteHistoryVersionInfo (VersionID TEXT PRIMARY KEY REFERENCES NoteHistoryVersion(ID) ON DELETE CASCADE, Number INTEGER NOT NULL, FinalizedUTC TEXT NOT NULL);

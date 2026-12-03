@@ -63,6 +63,11 @@ class function TAppPaths.DataDirectory: string;
 var
   BaseDirectory: string;
 begin
+{$IFDEF MAILNOTES_VERSION_TEST}
+  BaseDirectory:=GetEnvironmentVariable('MAILNOTES_TEST_ROOT');
+  if BaseDirectory='' then raise Exception.Create('Isoliertes Testverzeichnis fehlt.');
+  Exit(TPath.Combine(BaseDirectory,'MailNotes'));
+{$ENDIF}
 {$IF Defined(MSWINDOWS)}
   BaseDirectory := GetEnvironmentVariable('LOCALAPPDATA');
 

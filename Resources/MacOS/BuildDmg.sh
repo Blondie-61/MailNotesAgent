@@ -68,7 +68,7 @@ chmod 755 "$PAYLOAD/Installieren.command" "$PAYLOAD/InstallAgentMac.sh"
 cat > "$PAYLOAD/Bitte zuerst lesen.txt" <<INFO
 MailNotes $VERSION fuer macOS – Apple Silicon
 
-Dieses erste DMG ist fuer den lokalen Test vorgesehen.
+Dieses Paket enthaelt MailNotes fuer macOS auf Apple Silicon.
 Die App ist lokal ad hoc signiert. Das Paket ist nicht notarisiert.
 Ein Intel-Mac wird von diesem Paket nicht unterstuetzt.
 
@@ -88,20 +88,20 @@ kann die Genehmigung je nach macOS-Version auch fuer die App noetig sein.
 
 Das Skript installiert fuer den angemeldeten Benutzer nach
 ~/Library/Application Support/MailNotes/Agent/MailNotesAgent.app
-Der Agent wird in diesem Testpaket manuell gestartet.
+Der Agent wird standardmaessig manuell gestartet.
 Optional kann das Installationsskript mit --autostart aufgerufen werden.
 Das Outlook-Add-in wird vom Agenten aus dem App-Bundle uebernommen.
 
 Die persoenliche Datenbank liegt ausserhalb des App-Bundles.
 Vor einem Update bitte eine Datenbanksicherung erstellen.
-Die Migration ergaenzt das Schema fuer Bilder, Wiedervorlagen und Dateiverknuepfungen auf Version 9.
+Die Migration ergaenzt das Schema einschliesslich optionaler Notizversionierung auf Version 12.
 
 Der Agent muss https://localhost:48571 erreichen koennen.
 Ist Port 48571 durch einen manuell gestarteten Prozess belegt,
 bricht die Installation mit einem Hinweis ab.
 
-Ein sporadischer Darstellungsfehler der Markdown-Vorschau ist weiterhin
-ungeklaert. Der gespeicherte Rohtext blieb in den bisherigen Faellen korrekt.
+Die optionale Notizversionierung wird unter i im Outlook-Add-in eingeschaltet.
+Wiedervorlage, Erledigt-Status und Favorit bleiben bei einer Wiederherstellung erhalten.
 
 Dieses DMG ersetzt nicht die erstmalige Einrichtung des Outlook-Add-ins.
 Dafuer kann das Manifest im App-Bundle verwendet werden:

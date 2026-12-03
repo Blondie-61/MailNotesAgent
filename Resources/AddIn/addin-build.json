@@ -2,8 +2,8 @@
   "version": 1,
   "files": [
     {
-      "path": "77e16ec9bbed1fddd1ac.css",
-      "sha256": "925dbf7690d4e3ef36bfe664c0ed68746a630f2b22ee29d7d3ae5340537460a8"
+      "path": "653beb50229cab3c6c1b.css",
+      "sha256": "12a7ea6a465feb3eb463e8ecbc476e2ab371a4f95175b99862b2e304d1e0acf7"
     },
     {
       "path": "assets/icon-128.png",
@@ -39,7 +39,7 @@
     },
     {
       "path": "manifest.xml",
-      "sha256": "64010d70739ecc53865beb181a330740f0da6696ae4059ca2d1237c08d969df9"
+      "sha256": "261dd2d05335a4a7fd8e3676afce1dc444ff60cc9ac44f3cc4a22901fcd17907"
     },
     {
       "path": "polyfill.js",
@@ -47,12 +47,12 @@
     },
     {
       "path": "taskpane.html",
-      "sha256": "7a097cb4bd8285a10a72eb45990f73836a1b079e3fe38f30302a062abc828420"
+      "sha256": "ed482168eb73ae77e955dc56609c11792291750b6784f4ffb33660ffa294aefe"
     },
     {
       "path": "taskpane.js",
-      "sha256": "d3c3918ef322b7a1e3119a908a18265ccade6748518f7d2e8e1c832dde7cf2f3"
+      "sha256": "58d9b91a05f53cf974b3313a483deb36e7ec27482475761eecb41d317c62e7bb"
     }
   ],
-  "buildId": "93a069a94c0806c5cb42bf4bc7af48181bbe3c299d1afe32a75b8e3d240eeea0"
+  "buildId": "2ea395d1642d349e0b8a69ac4166ba0e213dea4c65ae165b2393f2e2740dfd65"
 }

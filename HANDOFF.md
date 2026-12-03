@@ -445,3 +445,110 @@ Windows-Agent/Setup/API/Outlook-Manifest 1.3.1.0, npm 1.3.1, macOS CFBundleVersi
 Beide Repositorys gepusht. Add-in-Commit ef32a76affc476b4365f9309eb9fe240a4ae4b07, Agent-Quellstand für den Release 3a3089d7da86e3c24347d7895c93e1f0c1213415. GitHub-Draft (draft=true, prerelease=true, nicht veröffentlicht): https://github.com/Blondie-61/MailNotesAgent/releases/tag/untagged-06c74edfaa68bfd62626
 
 Angehängt: MailNotesAgent-Setup-1.3.1.0.exe, MailNotesAgent-1.3.1-macOS-arm64.dmg, MailNotes-AddIn-1.3.1.0.zip, Release-Notes-1.3.1.md und SHA256SUMS.txt. Lokale Kopien: /Users/gerd/Documents/Codex/Releases/1.3.1. Versionsprüfung der Windows-EXE, beide Agent-Builds, Add-in-TypeScript/Browserprüfungen/Produktionsbuild, Datenbanktests Schema 6/7/8 und DMG-Inhaltsprüfung (Version, Signatur, Add-in, sämtliche inneren Prüfsummen) erfolgreich. Windows-Setup mit vollständigem Add-in-Paket gebaut. Installation/Update auf den Testsystemen bleibt zur Praxisprüfung offen. Mac-App am Entwicklungs-PAServer-Pfad aktualisiert; laufende Instanz wurde nicht beendet. Kein Release veröffentlicht und kein Autostart aktiviert.
+
+
+### Klickbarer Fälligkeitshinweis (30.11.2026)
+
+Der rote Hinweis „N fällig“ ist jetzt eine per Maus und Tastatur bedienbare Schaltfläche. Klick leert Textsuche, Favoriten-, Tag-, Personen- und WVL-Filter, schließt Filterpanels und wählt anschließend ausschließlich den Zustand due. Menüauswahl, Filterknopf und Zusammenfassung bleiben synchron. Normale Menüauswahl behält die AND-Verknüpfung anderer Filter. An dieser konkreten Hinweisstelle erscheint aktuell nur die globale Fälligkeitszahl; andere Filterzusammenfassungen sind separate Elemente.
+
+Geprüft: TypeScript, Production-Build, npm run test:due-shortcut (echte Such-URL, vollständiger Reset, Menüzustand, Count-Änderung ohne Verlust des Klickhandlers, gestoppter Debounce, veraltete Suchantwort, normale Filterkombination, Ausblenden bei null). Add-in live auf Mac, VM Resources/AddIn und signiertes Mac-Agent-App-Paket aktualisiert; keine Änderung des Agent-Executables/DB-Schemas, kein Agent-Build erforderlich. Taskpane neu laden. GitHub-Draft 1.3.1.0 und dessen Testpakete nicht geändert.
+
+
+### Zähler passend zum gewählten WVL-Zustand (30.11.2026)
+
+Der WVL-Zähler zählt jetzt Fällig/Zukünftig/Erledigt entsprechend der Auswahl; ohne WVL-Filter und bei Alle offenen WVL zeigt er weiterhin alle offenen WVL. Andere Suchfilter grenzen die Ergebnisliste weiterhin zusätzlich ein; der WVL-Zähler bleibt die globale Zahl für diesen WVL-Zustand. Tooltip, ARIA-Beschriftung und Farben passen zur Zahl. Menüwechsel übernimmt gecachte Zahlen sofort; Aktualisierung und Fälligkeitsübergang ziehen die Zahl nach.
+
+GET /reminders/count enthält rückwärtskompatibel count und dueCount sowie zusätzlich futureCount und completedCount. TDatabase.ReminderCounts ermittelt alle vier Werte in einer SELECT-Abfrage mit einem gemeinsamen UTC-Zeitpunkt. Damit sind offene = fällige + zukünftige; erledigte zählen nur Notizen mit WVL und CompletedUTC, passend zur vorhandenen Erledigt-Suche. Keine Schemaänderung. Für ältere Agenten wird future aus count-dueCount berechnet; bei Erledigt erscheint ein Strich mit Aktualisierungshinweis statt einer falschen Zahl.
+
+Geprüft: TypeScript, npm run test:due-shortcut (alle Zustände, Fälligkeitswechsel, Nullwerte, ältere Agenten plus vorherige Shortcut-Tests), Production-Build, Win64-/OSXARM64-Build, WorkflowTests mit Schema 6/7/8 und HTTP-Test inkl. neuer Zahlenfelder. Neue Windows-EXE im üblichen Buildordner, Mac-App am PAServer-Pfad mit neuer Binary und vollständigem Add-in signiert bereitgestellt; Mac-Live-Add-in und VM-Resources ebenfalls aktualisiert. Laufender Agent nicht beendet: Agent neu starten und Taskpane neu laden. Installer/DMG/GitHub-Draft nicht neu gebaut oder geändert. Paketprotokoll /Users/gerd/Documents/Codex/2026-11-30/reminder-counts-package.json.
+
+
+### WVL-Zahlen direkt im Auswahlmenü (30.11.2026)
+
+Alle offenen WVL, Zukünftig, Fällig und Erledigt zeigen ihre jeweilige globale WVL-Zahl dezent in Klammern direkt hinter dem Text. Ohne Filter bleibt ohne Zahl. Die vorhandene Zählerschnittstelle wird wiederverwendet, Menüwerte werden bei jeder Zähleraktualisierung und Filterauswahl nachgezogen. Die Zusammenfassung darunter enthält weiterhin nur Symbol und Bezeichnung. Alte Agenten zeigen bei unbekannter Erledigt-Zahl einen Strich mit Aktualisierungshinweis. Icons und Text/Zahlen haben getrennte CSS-Regeln, damit die neuen Texte nicht auf die frühere feste Icon-Breite begrenzt werden.
+
+TypeScript, Production-Build und npm run test:due-shortcut bestanden, erweitert um alle Menüwerte, dynamische Aktualisierung/Fälligkeitswechsel, Ohne-Filter-Ausnahme, alten Agenten und Zusammenfassung ohne doppelte Zahl. Mac-Live-Add-in, VM-Paket und signiertes Mac-Agent-Quellpaket aktualisiert. Nur Taskpane neu laden; für diese Ergänzung kein weiterer Agent-Build/Neustart erforderlich. Die zuvor bereitgestellte Agent-Zählerschnittstelle wird für die Erledigt-Zahl weiterhin benötigt. GitHub-Release unverändert.
+
+
+### Autocomplete beim ersten/schnellen Tab und Enter (30.11.2026)
+
+Anwenderfolge #sof[TAB]@ste[TAB]#sof[TAB] ließ das erste Kürzel unvervollständigt. Im isolierten echten DOM-Editor mit verzögertem Abruf reproduziert: TAB vor der 60-ms-Aktualisierung bzw. vor dem ersten /tags-/persons-Ergebnis terminierte nur das rohe Kürzel. Eine bereits sichtbare, aber alte Vorschlagsliste konnte ebenfalls die Auswahl für einen neuen Präfix verschlucken.
+
+Neu: Vorschläge beim Editorfokus vorladen, parallele Abrufe je Typ teilen und generationensicher cachen; Gesamtabruf nach sechs Sekunden abbrechen. Tab/Enter prüft den aktuellen Präfix gegen die vorhandenen Daten. Ist der Abruf noch offen, wird nur das bestätigte Token vorübergehend im DOM verankert und nachgeladen vervollständigt, während weiteres Tippen möglich bleibt. DOM-Neuaufbau für Personen wartet bis zum Abschluss der ausstehenden Tokens. Geänderte/gelöschte Tokens und Mailwechsel erhalten keine späte Ersetzung. Cursor und angrenzender Text bleiben erhalten. Fehler behalten den Rohtext; Enter ohne passenden Vorschlag behält einen Zeilenumbruch. IME/Shift-Tab/Steuertasten werden nicht abgefangen. Kontext und Ersetzungsrange verwenden dieselbe DOM-Abbildung inklusive BR/DIV/P-Zeilenumbrüchen; Personen-Hervorhebung erhält passende Caret-Offsets.
+
+Geprüft: TypeScript, Production-Build und npm run test:autocomplete mit kaltem Cache, unverzüglich hintereinander eingegebener Anwenderfolge, geteilten Abrufen, alter Liste, Pfeilauswahl, Enter, mehrzeiligem Personen-/Tagging, Cursor-Fortsetzung, Mailwechsel, selbst editiertem ausstehendem Token, fehlgeschlagenem Abruf, Shift-Tab und IME. Das ist ein isolierter Chromium-Test; erneute echte Outlook-/WebKit-Praxisprüfung durch Anwender noch offen. Mac-Live-Add-in, VM Resources/AddIn und signiertes Mac-Agent-App-Paket aktualisiert. Keine Änderung am Agent-Executable/Schema, kein neuer Agent-Build erforderlich. Taskpane neu laden. Der lokale Agent-Endpunkt war beim Abschlusscheck nicht erreichbar; für die Praxisprüfung muss der Agent laufen. GitHub-Draft/Installer unverändert.
+
+
+### Personen-/Tag-Hinterlegung auch nach Fokuswechsel (30.11.2026)
+
+Personen bleiben in der Markdown-Vorschau genauso blau hinterlegt wie im Editor. Hashtags werden in beiden Ansichten dezent grau (#f2f2f4, Text #55555a) markiert, passend zu den Tags darunter. Ein gemeinsamer sicherer DOM-Text-Renderer erzeugt Personen- und Tag-Spans, ohne gespeicherten Klartext zu verändern. Markdown-Code und Linkziele werden in der Vorschau nicht zusätzlich markiert. Neue Tag-Spans werden nach kurzer Tipp-Pause abgeglichen und bestehende native Texteingabe kann sie erweitern; nur veränderte Token-Grenzen benötigen einen Neuaufbau. Personen-Metadaten werden bei unveränderter Span-Struktur direkt nachgezogen.
+
+Beim Fokuswechsel während ausstehender Autocomplete-Ergänzungen bleibt die interne DOM-Verankerung erhalten, damit die Ergänzung auch bei sichtbarer Vorschau abschließt. Versteckte Editoren werden zeilenumbruchsicher ausgelesen.
+
+Geprüft: TypeScript, Production-Build, npm run test:highlights (identische Hintergrundfarben, wiederholte Fokuswechsel, unveränderter Rohtext, Unicode/Live-Tags, Markdown-Fettdruck, Code/Links, sichere Textausgabe) und test:autocomplete inklusive kalter Tab-Folge und Fokuswechsel bei ausstehender mehrzeiliger Ergänzung. Mac-Live-Add-in, VM Resources/AddIn und signiertes Mac-App-Paket aktualisiert. Keine Agent-/Schemaänderung; Taskpane neu laden. Echte Outlook-Sichtprüfung durch Anwender bleibt offen; Release/Installer unverändert.
+
+## Optionale Notizversionierung – 3. Dezember 2026
+
+Implementiert für Windows und macOS, Schema 10 (Migration beim Öffnen, auch nach Restore).
+Opt-in unter „i“, neben den bisherigen Einstellungen. Standard:
+
+```ini
+[Versioning]
+Enabled=0
+MaxVersionsPerNote=50
+RetentionDays=365
+```
+
+- `-1` hebt die jeweilige Grenze auf. Anzahl und Alter gelten gemeinsam; mindestens der jüngste historische Rückfallstand bleibt erhalten. Bei ausgeschalteter Aufzeichnung findet keine Bereinigung statt.
+- Autosaves einer Bearbeitung werden zusammengefasst. Beim Verlassen/Schließen entsteht bei tatsächlicher Änderung ein früherer Stand; Netto-null-Änderungen erzeugen keinen Stand. Vorläufige Stände sichern offene Bearbeitungen, auch bei unerwartetem Schließen. Verspätete Saves und Close-Aufrufe werden derselben Sitzung zugeordnet.
+- Verlauf im Notizkopf, Auswahl und schreibgeschützte Vorschau; Wiederherstellen mit Revisionsprüfung. Inhalt, Links, Bilder und Dateiverknüpfungen werden wiederhergestellt. Aktuelle Wiedervorlage, Erledigt-Status und Favorit bleiben erhalten. Auch weich gelöschte Notizen können über ihre MailNotes-ID wiederhergestellt werden.
+- Gemeinsamer Bildspeicher für historische BLOBs; Transaktion für Restore einschließlich Rückfallstand. Papierkorb-/Löschpfad sichert vor dem Entfernen der Live-Bilder.
+- HTTP: `GET/POST /versioning`, `POST /note/versions/begin|touch|close`, `GET /note/versions`, `GET /note/versions/item`, `GET /note/versions/image`, `POST /note/versions/restore`. Capability: `noteVersions:true`.
+
+### Ausgeführte Prüfungen
+
+Windows: VersioningTests mit Schema 6/7/8/9/10; WorkflowTests (6/7/8); WorkflowHttpTests einschließlich Konfiguration, Sitzungen, Verlauf und Restore. Erfolgreich.
+Mac ARM64: native VersioningTests mit Schema 6/7/8/9/10 in eigenen temporären Datenverzeichnissen. Erfolgreich.
+Abgedeckt: Opt-in, viele Autosaves/ein Stand, verspätete Saves/Netto-null, BLOB-Deduplizierung, Dateilinks, Restore und Revisionskonflikt, Upload-Rollback, Anzahl/Alter/unbegrenzt, Bereinigung, Backup/Restore, gelöschte Notiz und SQLite-Integrität.
+Add-in: test:versions, test:office-markdown, TypeScript und Production-Build erfolgreich. Windows- und Mac-Agent kompiliert. Vollständiges letztes Add-in-Paket in VM Resources/AddIn synchronisiert.
+
+### Bereitstellung und offene Prüfung
+
+Neue separat bereitgestellte Mac-App:
+`/Users/gerd/Documents/Codex/2026-12-03-Versioning/MailNotesAgent.app`
+Lokal signiert und Signatur geprüft. Windows-EXE unter `Native/MailNotesAgent.exe` im gleichen Arbeitsordner sowie im VM-Buildverzeichnis.
+Laufender Mac-Agent und echte Datenbank/INI wurden nicht verändert. Für die Aktivierung bisherigen Agent regulär beenden, neue App starten, Taskpane neu laden und Versionierung unter „i“ einschalten. Autostart bleibt unverändert.
+Noch offen: manuelle Outlook-Prüfung auf beiden Plattformen (Mailwechsel, Taskpane schließen, Verlauf ansehen und wiederherstellen) und Dauerbetrieb mit aktivierter Aufzeichnung. Kein Push oder Release für diese Änderung ausgeführt.
+
+### Ergänzung: Versionsnummer im Notizkopf (3. Dezember)
+
+Schema 11 ergänzt `NoteHistoryNumber` für einen von der Aufbewahrung unabhängigen Zähler. Automatische Migration 10 → 11; neue leere Vorlage auf 11. `GET /note/versions/current?mailNotesId=…` liefert `number`, `finalizedUtc`, `pending`.
+Im Titel klein und grau: „Version 4 · 1.1.2026, 16:00 Uhr“. Bei der ersten Änderung nächste Nummer ohne Datum; Abschluss setzt den Zeitpunkt. Nur bei eingeschalteter Versionierung sichtbar. Kein Hochzählen pro Autosave; keine Änderung durch Bereinigung. Netto-null inklusive verspätetem Save nimmt den vorläufigen Zählschritt zurück. Wiederholte Schließen-Aufrufe bleiben idempotent, auch nach einer weiteren Bearbeitung.
+Vorhandene Stände ohne Nummer beginnen beim ersten Zugriff mit der Anzahl noch vorhandener historischer Stände plus eins; die früher bereits gelöschten Stände lassen sich rückwirkend nicht zählen. Ab diesem Zeitpunkt ist der Zähler dauerhaft unabhängig von der Bereinigung.
+Erweiterte Windows-Tests mit Schema 6–10 und HTTP-Regression erfolgreich. Add-in-Test prüft abgeschlossene Nummer mit Datum sowie nächste Nummer ohne Datum bei erster/mehrfacher Änderung. TypeScript und Production-Build erfolgreich.
+
+Abschließende native Mac-Prüfung der Ergänzung: Schema 6/7/8/9/10 sowie neue Schema-11-Vorlage bestanden, einschließlich Zähler, Netto-null, verspäteter/doppelter Close-Aufrufe und Nummern nach Bereinigung. Aktuelle Test-App mit Versionsanzeige separat unter:
+`/Users/gerd/Documents/Codex/2026-12-03-Versioning/Mit-Versionsanzeige/MailNotesAgent.app`
+Lokal signiert und geprüft. Die zuvor bereitgestellte App bleibt unverändert. Neuester Windows-Agent liegt im VM-Build und in `Native/MailNotesAgent.exe`. Keine laufende Instanz beendet. Manuelle Outlook-Prüfung steht noch aus.
+
+### Mac-Netzwerkberechtigung: verständlicher Text
+
+`NSNetworkVolumesUsageDescription` in beiden Mac-VerInfo_Keys der Main/MailNotesAgent.dproj ersetzt (Projekt-XML geprüft):
+„MailNotes benötigt Zugriff auf Netzwerklaufwerke, um dort konfigurierte Datenbanksicherungen zu erstellen und verknüpfte Dateien zu prüfen und zu öffnen.“
+Separates aktualisiertes Paket mit demselben Agent-Build und Versionsanzeige unter `Mit-Berechtigungstext/MailNotesAgent.app`. Info.plist und Add-in validiert, Paket lokal neu signiert. Laufende App unverändert. Kein neuer Delphi-Binärbuild nötig: ausschließlich App-Metadaten geändert. Systemdialog nicht künstlich durch Zurücksetzen vorhandener Freigaben ausgelöst.
+
+### Formatierte historische Vorschau und Versionsbeschriftung
+
+Versionsvorschau nutzt denselben DOM-basierten Markdown-Renderer wie die normale Notiz (keine HTML-Auswertung). Formatierung, Farben, Listen, Aufgaben und Tag-/Personenhervorhebung identisch; historische Aufgaben sind nicht interaktiv. Bilder werden ausschließlich aus dem ausgewählten historischen Snapshot geladen, nicht aus der aktuellen Notiz. Gespeicherte Datei-/Weblinks stehen darunter. Papierkorb-SVG 22 statt 20 px, weiterhin grau mit unveränderter Einblendung.
+Schema 12 ergänzt NoteHistoryVersionInfo zur dauerhaften Zuordnung von Nummer und ursprünglichem Abschlusszeitpunkt zu einem historischen Stand. Migration von 11 sowie neue leere Vorlage auf 12. Bekannte bestehende Nummern werden anhand der gespeicherten Zustands-Hashes übernommen. Rückwirkend nicht eindeutig bestimmbare alte Stände werden ehrlich als „Früherer Stand“ mit Datum angezeigt. Neue historische Stände heißen z.B. „Version 3 · 2.12.2026, 15:15 Uhr“. Die Metadaten bleiben beim Bereinigen anderer Stände stabil.
+Add-in-Tests einschließlich realem gemeinsamen Renderer, historischer Bildquelle, schreibgeschützten Aufgaben, sicherer Textdarstellung und nummerierter Auswahl bestanden. Gesamte Office/MicrosoftAjax-Markdown-Regression, TypeScript und Production-Build bestanden.
+
+Abschluss dieses Schritts: Windows-VersioningTests (Schema 6–10) und WorkflowHttpTests erfolgreich; native Mac-VersioningTests (Schema 6–11 und neue Schema-12-Vorlage) erfolgreich, einschließlich originaler historischer Nummer/Zeit und Nummer nach Bereinigung. Windows/Mac-Release-Builds erfolgreich. Neues vollständiges, lokal signiertes und geprüftes Paket nun unter:
+`/Users/gerd/Documents/Codex/2026-12-03-Versioning/Aktuell/MailNotesAgent.app`
+Enthält auch kompakten Notizkopf und deutschen Netzwerk-Berechtigungstext. Add-in lokal installiert sowie vollständiges Paket zur VM synchronisiert. Die Windows-EXE in Native und im VM-Build ist aktuell. Bisher laufender Agent wurde nicht beendet, echte DB/INI unverändert. Für dauerhaft nummerierte historische Stände neue App starten und Taskpane neu laden. Manueller Outlook-Test der formatierten historischen Vorschau noch offen. Alte Staging-Apps aus vorherigen Schritten nicht als neueste verwenden.
+
+## Release 1.4.0.0 – 3. Dezember 2026
+
+Auf ausdrücklichen Anwenderwunsch regulärer öffentlicher GitHub-Release (kein Prerelease). Windows/Setup/API/Manifest 1.4.0.0; Mac-Bundle/npm 1.4.0. Add-in-Quelle db12eef13f4ef3de2f7d31d4631bea6c20a4e2a5, sauberer Production-Build. Neuester Stand umfasst Notizversionierung, formatierte Historie und Wiederherstellung, Editor-/Markdown-/Listen-/Autocomplete-Korrekturen, Fälligkeits-Shortcut und Menü-Zähler sowie kompakte, abgestimmte Symbole.
+Windows-VersioningTests, WorkflowTests und HTTP-Tests bestanden. Native Mac-VersioningTests aus Schema 6–11 und neuer Schema-12-Vorlage bestanden. Add-in: TypeScript, Versionsverlauf, Office-Markdown, Autocomplete, Fälligkeits-Shortcut, Dateilinks und Fokus-Klick-Regression bestanden. Windows-Agent und Setup-Versionsfelder 1.4.0.0 überprüft. Mac-ARM64-Build und DMG erstellt; Mac-Autostart standardmäßig aus. Testkompilierung vor Produktionsbuild; Windows-Main.res nach dem Mac-Build aus dem aktuellen Windows-Build zurückgestellt (keine 32-Byte-Testressource einchecken).
+Release-Pakete und Notizen: /Users/gerd/Documents/Codex/Releases/1.4.0. Release-Notizen zusätzlich Documentation/Release-1.4.0.md. Die vorhandene Updateprüfung verwendet /releases/latest und berücksichtigt dadurch keine Drafts/Prereleases. Release 1.3.1.0 bleibt unveröffentlichter alter Entwurf. Keine Installation oder Änderung der laufenden Agenten durchgeführt; tatsächlicher Update-/Installationstest auf den Testrechnern bleibt offen.

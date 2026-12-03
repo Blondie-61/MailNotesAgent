@@ -36,7 +36,7 @@ uses
   FireDAC.Phys.SQLiteWrapper.Stat,
   FireDAC.Comp.Client,
 
-  uNote,
+  uNote, uNoteHistory, System.JSON,
   uLinkBuffer,
   uRepairQueue,
   uAppPaths;
@@ -71,12 +71,20 @@ type
     ID, Path, Platform: string;
   end;
 
+  TReminderCounts = record
+    Active, Due, Future, Completed: Integer;
+  end;
+
   TDatabase = class
+  private
+    FHistory: TNoteHistory;
   public
     constructor Create;
     destructor Destroy; override;
 
     procedure Open;
+    property History: TNoteHistory read FHistory;
+    procedure RestoreNoteVersion(const MailID, VersionID: string; const ExpectedRevision: Int64);
     procedure Close;
     function ChangeDatabasePath(const APath: string; out AMode: string): string;
     function CreateBackup(const ADestinationDirectory: string; const ARetentionCount: Integer = 3): string;
@@ -93,6 +101,7 @@ type
     function GetNoteImage(const MailNotesID, ImageID: string;
       out Image: TNoteImage): Boolean;
     function GetNoteImages(const NoteID: Integer): TArray<TNoteImage>;
+    function ReminderCounts: TReminderCounts;
     function CountReminders: Integer;
     function CountDueNotes: Integer;
     procedure NotifyDueReminders(const Notify: TProc<Integer>);
@@ -225,6 +234,7 @@ begin
   inherited Create;
   FSQLiteDriverLink := TFDPhysSQLiteDriverLink.Create(nil);
   FConnection := TFDConnection.Create(nil);
+  FHistory := TNoteHistory.Create(FConnection);
 {$IF Defined(MSWINDOWS)}
   // SQLite backup services require an explicitly selected wait provider.
   TFDGUIxWaitCursor.Create(FConnection).Provider := 'Forms';
@@ -234,6 +244,7 @@ end;
 destructor TDatabase.Destroy;
 begin
   Close;
+  FHistory.Free;
   FConnection.Free;
   FSQLiteDriverLink.Free;
   inherited;
@@ -788,6 +799,36 @@ begin
     except FConnection.Rollback; raise; end;
   end;
 
+  if FConnection.ExecSQLScalar('SELECT SchemaVersion FROM SchemaInfo') = 9 then
+  begin
+    FConnection.StartTransaction;
+    try
+      FHistory.EnsureSchema;
+      FConnection.ExecSQL('UPDATE SchemaInfo SET SchemaVersion=10 WHERE SchemaVersion=9');
+      FConnection.Commit;
+    except FConnection.Rollback;raise;end;
+  end;
+
+  if FConnection.ExecSQLScalar('SELECT SchemaVersion FROM SchemaInfo') = 10 then
+  begin
+    FConnection.StartTransaction;
+    try
+      FHistory.EnsureSchema;
+      FConnection.ExecSQL('UPDATE SchemaInfo SET SchemaVersion=11 WHERE SchemaVersion=10');
+      FConnection.Commit;
+    except FConnection.Rollback;raise;end;
+  end;
+
+  if FConnection.ExecSQLScalar('SELECT SchemaVersion FROM SchemaInfo') = 11 then
+  begin
+    FConnection.StartTransaction;
+    try
+      FHistory.EnsureSchema;
+      FConnection.ExecSQL('UPDATE SchemaInfo SET SchemaVersion=12 WHERE SchemaVersion=11');
+      FConnection.Commit;
+    except FConnection.Rollback;raise;end;
+  end;
+
 end;
 
 function TDatabase.FileLinks(const MailID: string): TArray<TNoteFileLink>;
@@ -812,10 +853,11 @@ end;
 
 procedure TDatabase.AddFileLinks(const MailID: string; const NoteID: Integer;
   const Paths: TArray<string>; const Platform: string);
-var P: string;
+var P, Before: string;
 begin
   FConnection.StartTransaction;
   try
+    Before := ''; if TNoteHistory.Settings.Enabled then Before := FHistory.Capture(NoteID);
     if FConnection.ExecSQLScalar('SELECT COUNT(*) FROM Note WHERE ID = :N AND MailNotesID = :M AND IsDeleted = 0',
       [NoteID, MailID]) <> 1 then raise Exception.Create('Die ursprüngliche Notiz ist nicht mehr verfügbar.');
     for P in Paths do begin
@@ -823,14 +865,44 @@ begin
       FConnection.ExecSQL('INSERT OR IGNORE INTO NoteFileLink (LinkID, NoteID, Path, Platform, CreatedUTC) ' +
         'VALUES (:I, :N, :P, :S, :D)', [TGUID.NewGuid.ToString, NoteID, P, Platform, GetCurrentUTC]);
     end;
+    FHistory.Observe(NoteID, '', Before);
     FConnection.Commit;
   except FConnection.Rollback; raise; end;
 end;
 
 procedure TDatabase.DeleteFileLink(const MailID, LinkID: string);
+var ID:Integer;Before:string;
 begin
-  FConnection.ExecSQL('DELETE FROM NoteFileLink WHERE LinkID = :L AND NoteID IN ' +
-    '(SELECT ID FROM Note WHERE MailNotesID = :M AND IsDeleted = 0)', [LinkID, MailID]);
+  FConnection.StartTransaction;
+  try
+    ID:=FHistory.NoteID(MailID);Before:='';if TNoteHistory.Settings.Enabled then Before:=FHistory.Capture(ID);
+    FConnection.ExecSQL('DELETE FROM NoteFileLink WHERE LinkID = :L AND NoteID IN ' +
+      '(SELECT ID FROM Note WHERE MailNotesID = :M AND IsDeleted = 0)', [LinkID, MailID]);
+    if ID<>0 then FHistory.Observe(ID,'',Before);
+    FConnection.Commit;
+  except FConnection.Rollback;raise;end;
+end;
+
+function TDatabase.ReminderCounts: TReminderCounts;
+var Q: TFDQuery;
+begin
+  Q := TFDQuery.Create(nil);
+  try
+    Q.Connection := FConnection;
+    Q.SQL.Text :=
+      'SELECT ' +
+      'COALESCE(SUM(CASE WHEN CompletedUTC = '''' THEN 1 ELSE 0 END),0) AS ActiveCount, ' +
+      'COALESCE(SUM(CASE WHEN CompletedUTC = '''' AND ReminderUTC <= :NowUTC THEN 1 ELSE 0 END),0) AS DueCount, ' +
+      'COALESCE(SUM(CASE WHEN CompletedUTC = '''' AND ReminderUTC > :NowUTC THEN 1 ELSE 0 END),0) AS FutureCount, ' +
+      'COALESCE(SUM(CASE WHEN CompletedUTC <> '''' THEN 1 ELSE 0 END),0) AS CompletedCount ' +
+      'FROM Note WHERE IsDeleted = 0 AND ReminderUTC <> ''''';
+    Q.ParamByName('NowUTC').AsString := GetCurrentUTC;
+    Q.Open;
+    Result.Active := Q.FieldByName('ActiveCount').AsInteger;
+    Result.Due := Q.FieldByName('DueCount').AsInteger;
+    Result.Future := Q.FieldByName('FutureCount').AsInteger;
+    Result.Completed := Q.FieldByName('CompletedCount').AsInteger;
+  finally Q.Free; end;
 end;
 
 function TDatabase.CountReminders: Integer;
@@ -851,6 +923,7 @@ var
   Count: Integer;
   NowUTC: string;
 begin
+  FHistory.Maintain;
   NowUTC := GetCurrentUTC;
   FConnection.StartTransaction;
   try
@@ -1909,6 +1982,7 @@ begin
       NoteID := Query.FieldByName('ID').AsInteger;
       Query.Close;
 
+      FHistory.BeforeDelete(NoteID);
       NowUTC := GetCurrentUTC;
       Query.SQL.Text :=
         'UPDATE Note SET IsDeleted = 1, DeletedUTC = :DeletedUTC, ' +
@@ -2152,13 +2226,14 @@ procedure TDatabase.Save(Note: TNote; const ExpectedRevision: Int64;
   const Uploads: TArray<TNoteImage>);
 var
   Query: TFDQuery;
-  NowUTC: string;
+  NowUTC, HistoryBefore: string;
+  OwnTransaction: Boolean;
 begin
   if not Assigned(Note) then
     raise Exception.Create('Note is not assigned.');
 
-  if not FConnection.InTransaction then
-    FConnection.StartTransaction;
+  OwnTransaction := not FConnection.InTransaction;
+  if OwnTransaction then FConnection.StartTransaction;
 
   try
     EnsureMailForNote(Note);
@@ -2172,6 +2247,8 @@ begin
       if CurrentRevision <> ExpectedRevision then
         raise ENoteImageConflict.Create('revision_conflict');
     end;
+    HistoryBefore := '';
+    if TNoteHistory.Settings.Enabled then HistoryBefore := FHistory.Capture(FHistory.NoteID(Note.MailNotesID));
     NowUTC := GetCurrentUTC;
 
     Query := TFDQuery.Create(nil);
@@ -2223,12 +2300,43 @@ begin
     SyncNotePersons(Note.ID, Note.Content);
     UpdateMailLinks(Note.MailNotesID, Note.Links);
     UpdateSearchEntry(Note.MailNotesID);
-    FConnection.Commit;
+    FHistory.Observe(Note.ID, Note.HistorySessionID, HistoryBefore);
+    if OwnTransaction then FConnection.Commit;
   except
-    if FConnection.InTransaction then
+    if OwnTransaction and FConnection.InTransaction then
       FConnection.Rollback;
     raise;
   end;
+end;
+
+procedure TDatabase.RestoreNoteVersion(const MailID, VersionID: string; const ExpectedRevision: Int64);
+var N:TNote;V:TJSONValue;O:TJSONObject;A:TJSONArray;Uploads:TArray<TNoteImage>;I:Integer;F:TJSONValue;Before,Session,Media:string;Bytes:TBytes;ID:Integer;
+begin
+  FConnection.StartTransaction;
+  N:=nil;V:=nil;
+  try
+    ID:=FHistory.NoteID(MailID);if ID=0 then raise Exception.Create('note_not_found');
+    V:=TJSONObject.ParseJSONValue(FHistory.Payload(ID,VersionID));O:=TJSONObject(V);
+    N:=LoadNoteByWhere('M.MailNotesID=:MailNotesID','MailNotesID',MailID);if not Assigned(N) then raise Exception.Create('note_not_found');
+    if N.IsDeleted then begin N.Revision:=0;N.ReminderUTC:='';N.CompletedUTC:='';N.IsFavorite:=False;end;
+    if N.Revision<>ExpectedRevision then raise ENoteImageConflict.Create('revision_conflict');
+    FHistory.PreserveForRestore(ID);
+    Before:='';if TNoteHistory.Settings.Enabled then Before:=FHistory.Capture(ID);
+    Session:='restore:'+TGUID.NewGuid.ToString;FHistory.BeginEdit(ID,Session,Before);
+    A:=O.GetValue<TJSONArray>('images');SetLength(Uploads,A.Count);
+    for I:=0 to A.Count-1 do begin
+      if not FHistory.Image(A.Items[I].GetValue<string>('hash'),Media,Bytes) then raise Exception.Create('version_image_missing');
+      Uploads[I].ImageID:=A.Items[I].GetValue<string>('imageId');Uploads[I].MediaType:=Media;Uploads[I].Data:=Bytes;
+    end;
+    FConnection.ExecSQL('DELETE FROM NoteImages WHERE NoteID=:N',[ID]);
+    N.Content:=O.GetValue<string>('content');N.Links:=O.GetValue<string>('links');N.HistorySessionID:=Session;
+    Save(N,ExpectedRevision,Uploads);
+    FConnection.ExecSQL('DELETE FROM NoteFileLink WHERE NoteID=:N',[ID]);
+    A:=O.GetValue<TJSONArray>('fileLinks');for F in A do FConnection.ExecSQL('INSERT INTO NoteFileLink(LinkID,NoteID,Path,Platform,CreatedUTC) VALUES(:I,:N,:P,:S,:D)',[TGUID.NewGuid.ToString,ID,F.GetValue<string>('path'),F.GetValue<string>('platform'),GetCurrentUTC]);
+    FHistory.Observe(ID,Session,Before);FHistory.Finish(Session);
+    FConnection.Commit;
+  except if FConnection.InTransaction then FConnection.Rollback;N.Free;V.Free;raise;end;
+  N.Free;V.Free;
 end;
 
 function TDatabase.ExtractMailNotesToken(
