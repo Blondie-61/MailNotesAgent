@@ -216,6 +216,8 @@ uses
 {$ELSEIF Defined(MACOS)}
   , Macapi.Helpers,
   Macapi.ObjCRuntime,
+  uMacAppIdentity,
+  uDiagnostics,
   uAppInfo
 {$ENDIF}
   ;
@@ -248,6 +250,7 @@ begin
   try
     Notification := TNSUserNotification.Create;
     try
+      TMacAppIdentity.IdentifyNotification(Notification);
       Notification.setTitle(StrToNSStr('MailNotes'));
       Notification.setInformativeText(StrToNSStr(Text));
       TNSUserNotificationCenter.Wrap(
@@ -1559,8 +1562,14 @@ end;
 
 
 constructor TTrayIcon.Create(AHttpServer: THttpServer);
+var IconDetails: string;
 begin
   inherited Create;
+  try
+    if TMacAppIdentity.Initialize(True, IconDetails) then
+      TMNDiagnostics.Write(2, 'AppIcon', IconDetails)
+    else TMNDiagnostics.Error('AppIcon', IconDetails);
+  except on E: Exception do TMNDiagnostics.Error('AppIcon', E.Message);end;
   FState := tsOK;
   FStatusBar := nil;
   FStatusItem := nil;

@@ -271,6 +271,13 @@ fi
 mv "$STAGING_APP" "$INSTALL_APP"
 NEW_INSTALLED=1
 
+# Nach dem Austausch auch die App-Zuordnung und ihr Symbol aktualisieren.
+# Bestehende Mitteilungsrechte bleiben unveraendert.
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if ! "$LSREGISTER" -f "$INSTALL_APP"; then
+  echo "Hinweis: macOS-App-Registrierung konnte noch nicht aktualisiert werden."
+fi
+
 if [ "$ENABLE_AUTOSTART" -eq 0 ]; then
   LAUNCH_CHANGED=1
   rm -f "$PLIST_TARGET"

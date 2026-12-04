@@ -15,6 +15,22 @@
     <ItemGroup Condition="'$(Platform)'=='Android64'"/>
     <ItemGroup Condition="'$(Platform)'=='Android'"/>
     <ItemGroup Condition="'$(Platform)'=='OSXARM64'">
+        <DeployFile Include="..\Resources\MacOS\MN-OK.icns" Condition="'$(Config)'=='Debug'">
+            <RemoteDir>MailNotesAgent.app\Contents\Resources\</RemoteDir>
+            <RemoteName>MailNotesAgent.icns</RemoteName>
+            <DeployClass>File</DeployClass>
+            <Operation>0</Operation>
+            <Overwrite>True</Overwrite>
+            <Required>True</Required>
+        </DeployFile>
+        <DeployFile Include="..\Resources\MacOS\MN-OK.icns" Condition="'$(Config)'=='Release'">
+            <RemoteDir>MailNotesAgent.app\Contents\Resources\</RemoteDir>
+            <RemoteName>MailNotesAgent.icns</RemoteName>
+            <DeployClass>File</DeployClass>
+            <Operation>0</Operation>
+            <Overwrite>True</Overwrite>
+            <Required>True</Required>
+        </DeployFile>
         <DeployFile Include="OSXARM64\Debug\MailNotesAgent" Condition="'$(Config)'=='Debug'">
             <RemoteDir>MailNotesAgent.app\Contents\MacOS\</RemoteDir>
             <RemoteName>MailNotesAgent</RemoteName>
