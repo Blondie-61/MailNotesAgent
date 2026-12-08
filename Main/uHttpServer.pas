@@ -26,7 +26,7 @@ uses
   OpenSSLAPI,
 {$ENDIF}
 
-  uDatabase, uNoteHistory, uNoteLockSettings, uIconAppearance,
+  uDatabase, uNoteHistory, uNoteEditorWindow, uNoteEditorSession, uNoteLockSettings, uIconAppearance,
   uNote,
   uLinkBuffer,
   uRepairQueue,
@@ -49,6 +49,8 @@ type
     FGraphSignInRequested: TProc;
     FLogLock: TObject;
     FFileWindow: TFileLinkWindow;
+    FEditorWindow: TNoteEditorWindow;
+    FEditorGeneration: Int64;
     FFileLinkGeneration: Int64;
 
     // Kurzlebiger, einmaliger Navigationsauftrag fuer einen bewussten
@@ -79,6 +81,10 @@ type
     procedure HandleDatabaseBackup(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleNotFound(AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleAutoLockSettings(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+    procedure HandleEditor(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+    procedure RequireEditorSession(const Token, MailID: string);
+    function ExternallyEdited(const MailID, Token: string): Boolean;
+    procedure RequireEditorWrite(ARequestInfo:TIdHTTPRequestInfo;const MailID,MessageID:string);
     procedure HandleNoteLock(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleNote(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleNoteImage(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
@@ -116,6 +122,9 @@ type
     procedure LogToFile(const ASource, AEvent, AData: string);
 
   public
+{$IF Defined(MAILNOTES_EDITOR_UI_TEST)}
+    procedure CaptureEditorPreview(const FileName:string);
+{$ENDIF}
     constructor Create(ADatabase: TDatabase);
     destructor Destroy; override;
 
@@ -141,6 +150,10 @@ uses
 {$ENDIF}
 
 
+{$IF Defined(MAILNOTES_EDITOR_UI_TEST)}
+procedure THttpServer.CaptureEditorPreview(const FileName:string);
+begin FEditorWindow.CapturePreview(FileName);end;
+{$ENDIF}
 procedure THttpServer.NotifyDueReminders(const Notify: TProc<Integer>);
 begin
   TMonitor.Enter(FDatabaseLock);
@@ -158,6 +171,7 @@ begin
   FDatabaseLock := TObject.Create;
   FLogLock := TObject.Create;
   FFileWindow := TFileLinkWindow.Create;
+  FEditorWindow := TNoteEditorWindow.Create;
   FServer := TIdHTTPServer.Create(nil);
   FServer.OnException := HandleServerException;
   FServer.OnCommandGet := HandleCommandGet;
@@ -189,6 +203,7 @@ begin
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
     FSSLIOHandler.Free;
 {$ENDIF}
+    FEditorWindow.Free;
     FFileWindow.Free;
     FLogLock.Free;
     FDatabaseLock.Free;
@@ -258,7 +273,7 @@ begin
   TMonitor.Enter(FDatabaseLock);
   try
     Result := FDatabase.ChangeDatabasePath(APath, AMode);
-    Inc(FFileLinkGeneration);
+    Inc(FFileLinkGeneration);Inc(FEditorGeneration);
   finally
     TMonitor.Exit(FDatabaseLock);
   end;
@@ -289,7 +304,7 @@ begin
   TMonitor.Enter(FDatabaseLock);
   try
     Result := FDatabase.RestoreBackup(ABackupFile);
-    Inc(FFileLinkGeneration);
+    Inc(FFileLinkGeneration);Inc(FEditorGeneration);
   finally
     TMonitor.Exit(FDatabaseLock);
   end;
@@ -333,12 +348,15 @@ begin
   end;
 
   if SameText(ARequestInfo.Command, 'GET') and
-     TRuntimeConfig.ServeAddinFiles and
+     (TRuntimeConfig.ServeAddinFiles {$IF Defined(MAILNOTES_EDITOR_UI_TEST)}or True{$ENDIF}) and
      TryServeAddinFile(ARequestInfo, AResponseInfo) then
     Exit;
 
   if SameText(ARequestInfo.Document, '/appearance') then
   begin HandleAppearance(ARequestInfo, AResponseInfo);Exit;end;
+
+  if ARequestInfo.Document.StartsWith('/editor/') then
+  begin HandleEditor(ARequestInfo, AResponseInfo);Exit;end;
 
   if ARequestInfo.Document.StartsWith('/filelinks') then
   begin HandleFileLinks(ARequestInfo, AResponseInfo); Exit; end;
@@ -465,6 +483,7 @@ begin
 
   Allowed :=
     SameText(RelativePath, 'taskpane.html') or
+    SameText(RelativePath, 'editor.html') or
     SameText(RelativePath, 'taskpane.js') or
     SameText(RelativePath, 'commands.html') or
     SameText(RelativePath, 'commands.js') or
@@ -479,6 +498,9 @@ begin
   BaseDirectory := IncludeTrailingPathDelimiter(
     TPath.GetFullPath(TAppPaths.AddinDirectory)
   );
+  {$IF Defined(MAILNOTES_EDITOR_UI_TEST)}
+  BaseDirectory := IncludeTrailingPathDelimiter(TPath.GetFullPath(GetEnvironmentVariable('MAILNOTES_EDITOR_TEST_ADDIN')));
+  {$ENDIF}
   FullName := TPath.GetFullPath(TPath.Combine(BaseDirectory, RelativePath));
 
   // Kein Directory Traversal außerhalb des Add-in-Verzeichnisses.
@@ -598,6 +620,7 @@ begin
         try
           if Generation <> FFileLinkGeneration then
             raise Exception.Create('Die ursprüngliche Zuordnung ist nicht mehr gültig. Bitte Dateifenster erneut öffnen.');
+          RequireEditorWrite(ARequestInfo,MailID,'');
           FDatabase.AddFileLinks(MailID, NoteID, Paths, TAppInfo.PlatformName);
           FFileWindow.Finish(Token, Paths);
           State := FFileWindow.Snapshot(Token, MailID, NoteID, Generation, Paths);
@@ -618,6 +641,7 @@ begin
         try
           if (Note = nil) or (Note.ID = 0) or Note.IsDeleted then
             raise Exception.Create('Bitte zuerst die Notiz speichern.');
+          RequireEditorWrite(ARequestInfo,MailID,'');
           FDatabase.RequireNoteUnlocked(MailID);
           Subject := Copy(Note.Subject, 1, 200);
           Links := FDatabase.FileLinks(MailID); SetLength(Paths, Length(Links));
@@ -631,6 +655,7 @@ begin
     try
       if SameText(ARequestInfo.Document, '/filelinks') and SameText(ARequestInfo.Command, 'DELETE') then
       begin
+        RequireEditorWrite(ARequestInfo,MailID,'');
         FDatabase.DeleteFileLink(MailID, LinkID);
         SendJson(AResponseInfo, '{"ok":true}'); Exit;
       end;
@@ -707,7 +732,10 @@ begin
     else if SameText(ARequestInfo.Document,'/note/versions/touch') then FDatabase.History.Touch(ID,Session)
     else if SameText(ARequestInfo.Document,'/note/versions/restore') then begin
       if not TryStrToInt64(ARequestInfo.Params.Values['expectedRevision'],varExpectedHistoryRevision) then raise Exception.Create('invalid_revision');
+      if ARequestInfo.Params.Values['editorSession']<>'' then RequireEditorSession(ARequestInfo.Params.Values['editorSession'],MailID);
+      RequireEditorWrite(ARequestInfo,MailID,'');
       FDatabase.RestoreNoteVersion(MailID,Version,varExpectedHistoryRevision);Inc(FFileLinkGeneration);
+      if ARequestInfo.Params.Values['editorSession']<>'' then FEditorWindow.Session.AdvanceGeneration(ARequestInfo.Params.Values['editorSession'],FEditorGeneration);
     end else begin SendJson(AResponseInfo,'{"error":"not_found"}',404);Exit;end;
     SendJson(AResponseInfo,'{"ok":true}');
   except
@@ -747,7 +775,7 @@ begin
     AResponseInfo,
     '{' +
     '"name":"MailNotesAgent",' +
-    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true,"noteVersions":true,"iconAppearance":true,"noteLock":true,"noteAutoLock":true},' +
+    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true,"noteVersions":true,"iconAppearance":true,"noteLock":true,"noteAutoLock":true,"nativeEditor":true},' +
     '"debugEnabled":' + LowerCase(BoolToStr(TMNDiagnostics.DebugEnabled, True)) + ',' +
     '"version":"' + JsonEscape(TAppInfo.Version) + '",' +
     '"platform":"' + JsonEscape(TAppInfo.PlatformName) + '",' +
@@ -930,6 +958,112 @@ begin
   SendJson(AResponseInfo, TNoteLockSettings.Json);
 end;
 
+function THttpServer.ExternallyEdited(const MailID, Token:string):Boolean;
+var S:TEditorSnapshot;
+begin
+  S:=FEditorWindow.Session.Snapshot;
+  Result:=(MailID<>'') and (S.State='open') and (S.Generation=FEditorGeneration) and (S.MailID=MailID) and (S.Token<>Token);
+end;
+procedure THttpServer.RequireEditorWrite(ARequestInfo:TIdHTTPRequestInfo;const MailID,MessageID:string);
+var ID,Token:string;N:TNote;
+begin
+  ID:=MailID;Token:=ARequestInfo.RawHeaders.Values['X-MailNotes-Editor-Session'];
+  if Token='' then Token:=ARequestInfo.Params.Values['editorSession'];
+  if (ID='') and (MessageID<>'') then begin
+    N:=FDatabase.FindByMessageID(MessageID);try if N<>nil then ID:=N.MailNotesID;finally N.Free;end;
+  end;
+  if ExternallyEdited(ID,Token) then raise ENoteLocked.Create('Die Notiz wird im grossen Editor bearbeitet.');
+end;
+
+procedure THttpServer.RequireEditorSession(const Token, MailID: string);
+var S:TEditorSnapshot;
+begin
+  try S:=FEditorWindow.Session.Snapshot(Token);except raise ENoteImageConflict.Create('editor_session_changed');end;
+  if (S.State<>'open') or (S.MailID<>MailID) or (S.Generation<>FEditorGeneration) then
+    raise ENoteImageConflict.Create('editor_session_changed');
+end;
+
+procedure THttpServer.HandleEditor(ARequestInfo:TIdHTTPRequestInfo;AResponseInfo:TIdHTTPResponseInfo);
+var Origin,Scheme,Token,MailID,BaseURL,State,Feedback:string;S:TEditorSnapshot;N:TNote;Paths:TArray<string>;
+begin
+  Origin:=ARequestInfo.RawHeaders.Values['Origin'];if TRuntimeConfig.UseHttps then Scheme:='https://' else Scheme:='http://';
+  if ((Origin<>'') and not TRuntimeConfig.IsAllowedCorsOrigin(Origin) and
+      not SameText(Origin,Scheme+'localhost:'+TRuntimeConfig.HttpPort.ToString) and
+      not SameText(Origin,Scheme+'127.0.0.1:'+TRuntimeConfig.HttpPort.ToString)) or
+      (ARequestInfo.RawHeaders.Values['X-MailNotes-Editor']<>'1') then
+  begin SendJson(AResponseInfo,'{"error":"editor_request_not_allowed"}',403);Exit;end;
+  try
+    Token:=ARequestInfo.Params.Values['token'];MailID:=ARequestInfo.Params.Values['mailNotesId'];
+    if SameText(ARequestInfo.Document,'/editor/open') and SameText(ARequestInfo.Command,'POST') then begin
+      TMonitor.Enter(FDatabaseLock);
+      try
+        N:=FDatabase.FindByMailNotesID(MailID);
+        try
+          if (N=nil) or (N.ID=0) or N.IsDeleted then raise Exception.Create('Bitte zuerst die Notiz speichern.');
+          BaseURL:=Scheme+'localhost:'+TRuntimeConfig.HttpPort.ToString+'/';
+          Token:=FEditorWindow.Session.BeginEdit(MailID,N.Subject,BaseURL,N.ID,FEditorGeneration,ARequestInfo.Params.Values['edited']='1');
+        finally N.Free;end;
+      finally TMonitor.Exit(FDatabaseLock);end;
+      FEditorWindow.Show;SendJson(AResponseInfo,'{"token":"'+JsonEscape(Token)+'"}');Exit;
+    end;
+    if SameText(ARequestInfo.Document,'/editor/state') and SameText(ARequestInfo.Command,'GET') then begin
+      TMonitor.Enter(FDatabaseLock);
+      try SendJson(AResponseInfo,'{"externallyEdited":'+LowerCase(BoolToStr(ExternallyEdited(MailID,''),True))+'}');
+      finally TMonitor.Exit(FDatabaseLock);end;
+      Exit;
+    end;
+    if Token='' then begin SendJson(AResponseInfo,'{"error":"missing_editor_session"}',400);Exit;end;
+{$IF Defined(MAILNOTES_EDITOR_UI_TEST)}
+    if SameText(ARequestInfo.Document,'/editor/test-files') and SameText(ARequestInfo.Command,'POST') then begin
+      FEditorWindow.AcceptFiles([ARequestInfo.Params.Values['path']]);SendJson(AResponseInfo,'{"ok":true}');Exit;
+    end;
+{$ENDIF}
+    try S:=FEditorWindow.Session.Snapshot(Token);
+    except on E:Exception do begin SendJson(AResponseInfo,'{"error":"editor_session_not_found"}',404);Exit;end;end;
+    if (SameText(ARequestInfo.Document,'/editor/mail-link') or SameText(ARequestInfo.Document,'/editor/mail-link/take')) and SameText(ARequestInfo.Command,'POST') then begin
+      TMonitor.Enter(FDatabaseLock);
+      try
+        RequireEditorSession(Token,S.MailID);
+        if SameText(ARequestInfo.Document,'/editor/mail-link') then begin
+          FEditorWindow.Session.QueueMailLink(Token,ARequestInfo.Params.Values['url']);SendJson(AResponseInfo,'{"ok":true}');
+        end else SendJson(AResponseInfo,'{"url":"'+JsonEscape(FEditorWindow.Session.TakeMailLink(Token))+'"}');
+      finally TMonitor.Exit(FDatabaseLock);end;
+      Exit;
+    end;
+    if SameText(ARequestInfo.Document,'/editor/close-request') and SameText(ARequestInfo.Command,'POST') then begin FEditorWindow.Session.RequestClose;SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+    if SameText(ARequestInfo.Document,'/editor/close') and SameText(ARequestInfo.Command,'POST') then begin FEditorWindow.Session.Close(Token);FEditorWindow.Close;SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+    if SameText(ARequestInfo.Document,'/editor/focus') and SameText(ARequestInfo.Command,'POST') then begin FEditorWindow.Show;SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+    if SameText(ARequestInfo.Document,'/editor/ready') and SameText(ARequestInfo.Command,'POST') then begin FEditorWindow.Session.MarkReady(Token);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+    if SameText(ARequestInfo.Document,'/editor/external-open') and SameText(ARequestInfo.Command,'POST') then begin FEditorWindow.OpenExternal(ARequestInfo.Params.Values['url']);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+    if not SameText(ARequestInfo.Document,'/editor/session') or not SameText(ARequestInfo.Command,'GET') then begin SendJson(AResponseInfo,'{"error":"not_found"}',404);Exit;end;
+    TMonitor.Enter(FDatabaseLock);
+    try
+      if (S.State='open') and (S.Generation<>FEditorGeneration) then begin SendJson(AResponseInfo,'{"error":"editor_session_changed","message":"Die Datenbank oder Notiz wurde inzwischen ersetzt. Bitte den lokalen Text sichern und den Editor erneut oeffnen."}',409);Exit;end;
+      Paths:=FEditorWindow.Session.TakeFiles(Token);
+      if Length(Paths)>0 then begin
+        try
+          FDatabase.AddFileLinks(S.MailID,S.NoteID,Paths,TAppInfo.PlatformName);
+          FEditorWindow.Session.FilesSaved(Token,Length(Paths).ToString+' Datei(en) verknuepft.',True);
+        except on E:Exception do FEditorWindow.Session.FilesSaved(Token,'Dateien konnten nicht verknuepft werden. '+E.Message,False);end;
+      end;
+      S:=FEditorWindow.Session.Snapshot(Token);N:=FDatabase.FindByMailNotesID(S.MailID);
+      try
+        State:=S.State;Feedback:=S.Feedback;
+        if N=nil then begin SendJson(AResponseInfo,'{"state":"closed"}');Exit;end;
+        SendJson(AResponseInfo,'{"state":"'+State+'","ready":'+LowerCase(BoolToStr(S.Ready,True))+
+          ',"closeRequested":'+LowerCase(BoolToStr(S.CloseRequested,True))+',"closeRevision":'+S.CloseRevision.ToString+
+          ',"mailLinkPending":'+LowerCase(BoolToStr(S.MailLinkPending,True))+',"filesRevision":'+S.FilesRevision.ToString+',"feedback":"'+JsonEscape(Feedback)+'","editedBeforeOpen":'+LowerCase(BoolToStr(S.EditedBeforeOpen,True))+
+          ',"identity":{"mailNotesId":"'+JsonEscape(S.MailID)+'","messageId":"'+JsonEscape(N.MessageID)+'","itemId":"'+JsonEscape(N.ItemID)+
+          '","conversationId":"'+JsonEscape(N.ConversationID)+'","mailboxAddress":"'+JsonEscape(N.MailboxAddress)+
+          '","subject":"'+JsonEscape(N.Subject)+'","senderName":"'+JsonEscape(N.SenderName)+'","senderAddress":"'+JsonEscape(N.SenderAddress)+'","mailDate":"'+JsonEscape(N.MailDate)+'"}}');
+      finally N.Free;end;
+    finally TMonitor.Exit(FDatabaseLock);end;
+  except
+    on E:ENoteImageConflict do SendJson(AResponseInfo,'{"error":"editor_session_changed"}',409);
+    on E:Exception do SendJson(AResponseInfo,'{"error":"editor_unavailable","message":"'+JsonEscape(E.Message)+'"}',400);
+  end;
+end;
+
 procedure THttpServer.HandleNoteLock(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
 var MailID, Value, Origin, Scheme: string; Revision, NewRevision: Int64;
 begin
@@ -949,6 +1083,7 @@ begin
      not TryStrToInt64(ARequestInfo.Params.Values['expectedRevision'], Revision) or (Revision < 1) then
   begin SendJson(AResponseInfo, '{"error":"invalid_lock_request"}', 400);Exit;end;
   try
+    RequireEditorWrite(ARequestInfo,MailID,'');
     NewRevision := FDatabase.SetNoteLocked(MailID, Value = 'true', Revision);
     SendJson(AResponseInfo, '{"locked":' + Value + ',"revision":' + NewRevision.ToString + '}');
   except on E: ENoteImageConflict do SendJson(AResponseInfo, '{"error":"revision_conflict"}', 409);end;
@@ -1040,6 +1175,7 @@ begin
       '{' +
       '"found":true,' +
       '"isLocked":' + LowerCase(BoolToStr(Note.IsLocked, True)) + ',' +
+      '"isExternallyEdited":' + LowerCase(BoolToStr(ExternallyEdited(Note.MailNotesID,ARequestInfo.RawHeaders.Values['X-MailNotes-Editor-Session']),True)) + ',' +
       '"revision":' + Note.Revision.ToString + ',' +
       '"reminderUtc":"' + JsonEscape(Note.ReminderUTC) + '",' +
       '"completedUtc":"' + JsonEscape(Note.CompletedUTC) + '",' +
@@ -1076,6 +1212,7 @@ begin
     Exit;
   end;
 
+  RequireEditorWrite(ARequestInfo,MailNotesID,MessageID);
   Deleted := FDatabase.DeleteNote(MailNotesID, MessageID);
   if Deleted then Inc(FFileLinkGeneration);
   if not Deleted then
@@ -1264,6 +1401,9 @@ begin
             raise EInvalidNoteImage.Create('invalid_lock_after_save');
           Note.LockAfterSave := TJSONBool(RequestObject.GetValue('lockAfterSave')).AsBoolean;
         end;
+        if ReadString('editorSession') <> '' then begin
+          RequireEditorSession(ReadString('editorSession'), Note.MailNotesID);
+        end else RequireEditorWrite(ARequestInfo,Note.MailNotesID,Note.MessageID);
         Note.HistorySessionID:=ReadString('historySessionId');
         FDatabase.Save(Note, ExpectedRevision, Uploads);
 
@@ -1629,6 +1769,7 @@ begin
     Exit;
   end;
 
+  RequireEditorWrite(ARequestInfo,SourceMailNotesID,'');
   Deleted := FDatabase.DeleteBacklink(
     SourceMailNotesID,
     TargetToken,
@@ -1975,6 +2116,7 @@ begin
   IsFavorite := SameText(ARequestInfo.Params.Values['favorite'], 'true') or
                 (ARequestInfo.Params.Values['favorite'] = '1');
 
+  RequireEditorWrite(ARequestInfo,MailNotesID,MessageID);
   if not FDatabase.SetFavorite(MailNotesID, MessageID, IsFavorite) then
   begin
     SendJson(AResponseInfo, '{"error":"note_not_found"}', 404);
@@ -2339,7 +2481,7 @@ begin
   AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Origin'] := Origin;
   AResponseInfo.CustomHeaders.Values['Vary'] := 'Origin';
   AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Methods'] := 'GET, POST, DELETE, OPTIONS';
-  AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Headers'] := 'Content-Type, X-MailNotes-FileLinks, X-MailNotes-Appearance, X-MailNotes-Lock';
+  AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Headers'] := 'Content-Type, X-MailNotes-FileLinks, X-MailNotes-Appearance, X-MailNotes-Lock, X-MailNotes-Editor';
   AResponseInfo.CustomHeaders.Values['Access-Control-Max-Age'] := '600';
 end;
 

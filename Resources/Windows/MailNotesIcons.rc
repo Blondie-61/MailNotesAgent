@@ -4,3 +4,6 @@ MN_BASE_MONO_LIGHT ICON "MailNotes-monochrome-light-tray.ico"
 MN_UPDATE_MONO ICON "MailNotes-update-monochrome.ico"
 MN_UPDATE_MONO_LIGHT ICON "MailNotes-update-monochrome-light.ico"
 MN_UPDATE_COLOR ICON "MailNotes-update-color.ico"
+
+MN_WEBVIEW2_LOADER_X64 RCDATA "WebView2\\x64\\WebView2Loader.dll"
+MN_WEBVIEW2_LOADER_X86 RCDATA "WebView2\\x86\\WebView2Loader.dll"

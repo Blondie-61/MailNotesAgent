@@ -40,6 +40,7 @@ cp "$SCRIPT_DIR/MailNotes-color.icns" "$PAYLOAD/MailNotesAgent.app/Contents/Reso
 /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile MailNotesAgent.icns" "$PAYLOAD/MailNotesAgent.app/Contents/Info.plist"
 # Das Entwicklungssiegel passt nach dem Paketexport nicht mehr.
 # Fuer dieses lokale Testpaket App und Bibliotheken ad hoc versiegeln.
+/usr/bin/xattr -cr "$PAYLOAD/MailNotesAgent.app"
 /usr/bin/codesign --force --deep --sign - "$PAYLOAD/MailNotesAgent.app"
 /usr/bin/codesign --verify --deep --strict "$PAYLOAD/MailNotesAgent.app"
 cp "$SCRIPT_DIR/InstallAgentMac.sh" "$SCRIPT_DIR/de.mailnotes.agent.plist.template" "$PAYLOAD/"
@@ -95,7 +96,7 @@ Das Outlook-Add-in wird vom Agenten aus dem App-Bundle uebernommen.
 
 Die persoenliche Datenbank liegt ausserhalb des App-Bundles.
 Vor einem Update bitte eine Datenbanksicherung erstellen.
-Die Migration ergaenzt das Schema einschliesslich optionaler Notizversionierung auf Version 12.
+Die Migration ergaenzt das Schema einschliesslich optionaler Notizversionierung auf Version 13.
 
 Der Agent muss https://localhost:48571 erreichen koennen.
 Ist Port 48571 durch einen manuell gestarteten Prozess belegt,

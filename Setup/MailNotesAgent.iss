@@ -2,7 +2,7 @@
 ; Erstellt mit Inno Setup 6
 
 #define MyAppName "MailNotes Agent"
-#define MyAppVersion "1.4.1.1"
+#define MyAppVersion "1.4.2.0"
 #define MySetupVersion "0.2"
 #define MyAppPublisher "MailNotes"
 #define MyAppExeName "MailNotesAgent.exe"
@@ -50,6 +50,7 @@ Name: "addinsetup"; Description: "Outlook-Add-in erstmalig einrichten / Manifest
 Type: filesandordirs; Name: "{autopf}\MailNotes\Addin.staging\*"
 
 [Files]
+Source: "..\Resources\Windows\WebView2\LICENSE.txt"; DestDir: "{app}\Licenses"; DestName: "WebView2.txt"; Flags: ignoreversion
 Source: "..\Main\Win64\Release\MailNotesAgent.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\Data\MailNotes.sqlite"; DestDir: "{app}\Data"; Flags: ignoreversion
 Source: "..\Resources\AddIn\*"; DestDir: "{autopf}\MailNotes\Addin.staging"; Excludes: ".DS_Store,._*,.git\*,.DAV\*"; Flags: ignoreversion recursesubdirs createallsubdirs

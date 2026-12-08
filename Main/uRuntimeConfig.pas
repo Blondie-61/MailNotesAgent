@@ -16,7 +16,7 @@ type
 implementation
 
 uses
-  System.SysUtils;
+  System.SysUtils, uDiagnostics;
 
 class function TRuntimeConfig.HttpPort: Integer;
 begin
@@ -58,7 +58,13 @@ end;
 
 class function TRuntimeConfig.EnableLogging: Boolean;
 begin
+{$IFDEF DEBUG}
   Result := True;
+{$ELSE}
+  // Zusatzprotokolle nur auf ausdruecklichen Wunsch. Fehler bleiben ueber
+  // TMNDiagnostics.Error auch bei ausgeschalteter Diagnose erhalten.
+  Result := TMNDiagnostics.DebugEnabled;
+{$ENDIF}
 end;
 
 class function TRuntimeConfig.IsAllowedCorsOrigin(const AOrigin: string): Boolean;

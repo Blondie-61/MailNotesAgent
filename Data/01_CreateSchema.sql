@@ -12,7 +12,7 @@ CREATE TABLE SchemaInfo
 );
 
 INSERT INTO SchemaInfo (SchemaVersion, CreatedUTC)
-VALUES (12, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
+VALUES (13, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'));
 
 -- Fachliche Identitaet einer E-Mail in MailNotes.
 -- MailNotesID bleibt stabil; Outlook-IDs duerfen sich beim Verschieben aendern.
@@ -77,6 +77,7 @@ CREATE TABLE Note
     ModifiedUTC TEXT    NOT NULL,
 
     IsFavorite  INTEGER NOT NULL DEFAULT 0,
+    IsLocked    INTEGER NOT NULL DEFAULT 0,
     IsDeleted   INTEGER NOT NULL DEFAULT 0,
     DeletedUTC  TEXT,
     Revision    INTEGER NOT NULL DEFAULT 1,

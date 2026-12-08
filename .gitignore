@@ -1,4 +1,4 @@
-﻿# Delphi build output
+# Delphi build output
 **/Win32/
 **/Win64/
 **/Android/
@@ -70,3 +70,14 @@ Tests/MacHttpStress/._*
 
 # Native file-link window test output
 Tests/FileLinkWindowBuild/
+
+# Generated isolated editor and version tests
+Tests/EditorMacBuild/
+Tests/EditorMacUIBuild/
+Tests/AutoLockMacBuild/
+
+# Redistributable WebView2 loaders required to build the native editor
+!Resources/Windows/WebView2/x64/WebView2Loader.dll
+!Resources/Windows/WebView2/x86/WebView2Loader.dll
+
+Tests/Release142MacBuild/
