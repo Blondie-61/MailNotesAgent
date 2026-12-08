@@ -24,6 +24,8 @@ type
     CreatedAt: string;
     ModifiedAt: string;
 
+    IsLocked: Boolean;
+    LockAfterSave: Boolean;
     IsFavorite: Boolean;
     IsDeleted: Boolean;
     DeletedAt: string;

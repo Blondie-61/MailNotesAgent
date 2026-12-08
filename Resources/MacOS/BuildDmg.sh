@@ -34,8 +34,9 @@ mkdir -p "$PAYLOAD"
 node "$REPO_DIR/Setup/addin-package.cjs" deploy "$ADDIN_DIR" "$PAYLOAD/MailNotesAgent.app/Contents/Resources/Addin"
 cp "$REPO_DIR/Data/MailNotes.sqlite" "$PAYLOAD/MailNotesAgent.app/Contents/MacOS/Data/MailNotes.sqlite"
 # Auch mit einem älteren Delphi-Bundle immer das App-Symbol mitliefern.
-mkdir -p "$PAYLOAD/MailNotesAgent.app/Contents/Resources"
-cp "$SCRIPT_DIR/MN-OK.icns" "$PAYLOAD/MailNotesAgent.app/Contents/Resources/MailNotesAgent.icns"
+mkdir -p "$PAYLOAD/MailNotesAgent.app/Contents/Resources/StartUp"
+cp "$SCRIPT_DIR/MailNotes-monochrome.icns" "$SCRIPT_DIR/MailNotes-color.icns" "$SCRIPT_DIR/MailNotes-monochrome-menu.icns" "$SCRIPT_DIR/MN-WARN.icns" "$SCRIPT_DIR/MN-ERR.icns" "$PAYLOAD/MailNotesAgent.app/Contents/Resources/StartUp/"
+cp "$SCRIPT_DIR/MailNotes-color.icns" "$PAYLOAD/MailNotesAgent.app/Contents/Resources/MailNotesAgent.icns"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile MailNotesAgent.icns" "$PAYLOAD/MailNotesAgent.app/Contents/Info.plist"
 # Das Entwicklungssiegel passt nach dem Paketexport nicht mehr.
 # Fuer dieses lokale Testpaket App und Bibliotheken ad hoc versiegeln.

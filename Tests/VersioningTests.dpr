@@ -1,7 +1,7 @@
 program VersioningTests;
 {$APPTYPE CONSOLE}
 uses {$IFDEF MSWINDOWS}Winapi.Windows,{$ELSE}Posix.Stdlib,{$ENDIF} System.SysUtils, System.Classes, System.IOUtils, System.JSON,
-  System.IniFiles, System.NetEncoding, FireDAC.Comp.Client, uDatabase, uNote, uNoteHistory, uAppPaths;
+  System.IniFiles, System.NetEncoding, FireDAC.Comp.Client, uDatabase, uNote, uNoteHistory, uNoteLockSettings, uAppPaths;
 procedure Check(Value:Boolean;const Text:string);
 begin if not Value then raise Exception.Create(Text);end;
 var DB:TDatabase;N:TNote;C:TFDConnection;I:TIniFile;Folder,ID,ImageID,FirstVersion,Backup,TextBefore:string;
@@ -27,7 +27,7 @@ begin
   DB:=TDatabase.Create;N:=nil;C:=TFDConnection.Create(nil);
   try
    DB.Open;C.DriverName:='SQLite';C.Params.Database:=TAppPaths.DatabaseFile;C.Connected:=True;
-   Check(C.ExecSQLScalar('SELECT SchemaVersion FROM SchemaInfo')=12,'schema migration to 12');
+   Check(C.ExecSQLScalar('SELECT SchemaVersion FROM SchemaInfo')=13,'schema migration to 13');
    Check(not TNoteHistory.Settings.Enabled,'opt-in default');Check(TNoteHistory.Settings.MaxVersionsPerNote=50,'count default');Check(TNoteHistory.Settings.RetentionDays=365,'age default');
    N:=TNote.Create('<versions@example.invalid>');ImageID:='51cab944-0920-4f5e-a5e7-34672f3a01d1';
    SetLength(Images,1);Images[0].ImageID:=ImageID;Images[0].MediaType:='image/png';Images[0].Data:=TNetEncoding.Base64.DecodeStringToBytes('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6VU0AAAAASUVORK5CYII=');
@@ -61,6 +61,32 @@ begin
    Limits(3,1);DB.History.Prune;Check(Committed=3,'combined retention bounds');
    CountBefore:=Committed;Backup:=DB.CreateBackup(TPath.Combine(Folder,'Backups'),3);C.Connected:=False;DB.RestoreBackup(Backup);C.Connected:=True;Check(Committed=CountBefore,'backup/restore retains history');
    DB.DeleteNote(ID,'');A:=Versions;try FirstVersion:=A.Items[0].GetValue<string>('id');finally A.Free;end;DB.RestoreNoteVersion(ID,FirstVersion,0);N.Free;N:=DB.FindByMailNotesID(ID);Check(Assigned(N) and (N.ID<>0),'deleted note can be recovered from history');
+   TextBefore:=N.Content;CountBefore:=Committed;
+   N.Revision:=DB.SetNoteLocked(ID,True,N.Revision);Check(DB.IsNoteLocked(ID),'note lock enabled');
+   Failed:=False;N.Content:='attempt while locked';
+   try DB.Save(N,N.Revision,nil);except on E:ENoteLocked do Failed:=True;end;
+   Check(Failed and (Committed=CountBefore),'locked save leaves history unchanged');
+   var AliasNote:=TNote.Create(N.MessageID);Failed:=False;
+   try
+     AliasNote.Content:='message identity alias';
+     try DB.Save(AliasNote);except on E:ENoteLocked do Failed:=True;end;
+     Check(Failed,'message-only save cannot bypass lock');
+   finally AliasNote.Free;end;
+   Failed:=False;try DB.RestoreNoteVersion(ID,FirstVersion,N.Revision);except on E:ENoteLocked do Failed:=True;end;
+   Check(Failed and (Committed=CountBefore),'locked restore leaves history unchanged');
+   Failed:=False;try DB.DeleteNote(ID,'');except on E:ENoteLocked do Failed:=True;end;Check(Failed,'locked delete blocked');
+   N.Free;N:=DB.FindByMailNotesID(ID);Check(N.IsLocked and (N.Content=TextBefore),'lock state and unchanged content loaded');
+   N.Revision:=DB.SetNoteLocked(ID,False,N.Revision);N.Content:='after unlock';DB.Save(N,N.Revision,nil);Check(not DB.IsNoteLocked(ID),'save after unlock');
+   WriteLn('PASS note lock database: save/delete/restore protection, unchanged history, unlock');
+   Check(not TNoteLockSettings.Enabled,'automatic locking opt-in default off');
+   TNoteLockSettings.SetEnabled(True);Check(TNoteLockSettings.Enabled,'automatic lock persisted in INI');
+   N.LockAfterSave:=True;N.Content:='invalid ![Bild](mailnotes-image:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa)';Failed:=False;
+   try DB.Save(N,N.Revision,nil);except on E:EInvalidNoteImage do Failed:=True;end;
+   Check(Failed and not DB.IsNoteLocked(ID),'failed final save rolls back automatic lock');
+   N.Free;N:=DB.FindByMailNotesID(ID);N.LockAfterSave:=True;N.Content:='automatic final';DB.Save(N,N.Revision,nil);
+   Check(DB.IsNoteLocked(ID),'automatic final save locks');
+   N.Revision:=DB.SetNoteLocked(ID,False,N.Revision);TNoteLockSettings.SetEnabled(False);N.Content:='automatic opt-out';DB.Save(N,N.Revision,nil);Check(not DB.IsNoteLocked(ID),'opt-out prevents automatic lock');
+   WriteLn('PASS automatic lock database: INI opt-in, atomic final save, failed upload and opt-out');
    Check(C.ExecSQLScalar('PRAGMA integrity_check')='ok','database integrity');
    WriteLn('PASS versioning ',ExtractFileName(ParamStr(1)),': opt-in, provisional saves, net zero/late save, shared blobs, files, restore/conflict, rollback, retention and backup');
   finally N.Free;C.Free;DB.Free;end;

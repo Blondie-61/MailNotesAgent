@@ -36,12 +36,13 @@ uses
   FireDAC.Phys.SQLiteWrapper.Stat,
   FireDAC.Comp.Client,
 
-  uNote, uNoteHistory, System.JSON,
+  uNote, uNoteHistory, uNoteLockSettings, System.JSON,
   uLinkBuffer,
   uRepairQueue,
   uAppPaths;
 
 type
+  ENoteLocked = class(Exception);
   ENoteImageConflict = class(Exception);
   EInvalidNoteImage = class(Exception);
   ENoteImageTooLarge = class(EInvalidNoteImage);
@@ -90,6 +91,9 @@ type
     function CreateBackup(const ADestinationDirectory: string; const ARetentionCount: Integer = 3): string;
     function RestoreBackup(const ABackupFile: string): string;
 
+    function IsNoteLocked(const MailID: string): Boolean;
+    procedure RequireNoteUnlocked(const MailID: string);
+    function SetNoteLocked(const MailID: string; const Locked: Boolean; const ExpectedRevision: Int64): Int64;
     function FileLinks(const MailID: string): TArray<TNoteFileLink>;
     procedure AddFileLinks(const MailID: string; const NoteID: Integer;
       const Paths: TArray<string>; const Platform: string);
@@ -829,6 +833,16 @@ begin
     except FConnection.Rollback;raise;end;
   end;
 
+  if FConnection.ExecSQLScalar('SELECT SchemaVersion FROM SchemaInfo') = 12 then
+  begin
+    FConnection.StartTransaction;
+    try
+      FConnection.ExecSQL('ALTER TABLE Note ADD COLUMN IsLocked INTEGER NOT NULL DEFAULT 0');
+      FConnection.ExecSQL('UPDATE SchemaInfo SET SchemaVersion=13 WHERE SchemaVersion=12');
+      FConnection.Commit;
+    except if FConnection.InTransaction then FConnection.Rollback;raise;end;
+  end;
+
 end;
 
 function TDatabase.FileLinks(const MailID: string): TArray<TNoteFileLink>;
@@ -851,12 +865,43 @@ begin
   finally Q.Free; L.Free; end;
 end;
 
+function TDatabase.IsNoteLocked(const MailID: string): Boolean;
+begin
+  Result := FConnection.ExecSQLScalar('SELECT COUNT(*) FROM Note WHERE MailNotesID=:ID AND IsDeleted=0 AND IsLocked=1', [MailID]) <> 0;
+end;
+
+procedure TDatabase.RequireNoteUnlocked(const MailID: string);
+begin
+  if IsNoteLocked(MailID) then raise ENoteLocked.Create('note_locked');
+end;
+
+function TDatabase.SetNoteLocked(const MailID: string; const Locked: Boolean; const ExpectedRevision: Int64): Int64;
+var Q: TFDQuery;
+begin
+  FConnection.StartTransaction;
+  try
+    Q := TFDQuery.Create(nil);
+    try
+      Q.Connection := FConnection;
+      Q.SQL.Text := 'UPDATE Note SET IsLocked=:Locked, Revision=Revision+1 WHERE MailNotesID=:ID AND IsDeleted=0 AND Revision=:Revision';
+      Q.ParamByName('Locked').AsInteger := Ord(Locked);
+      Q.ParamByName('ID').AsString := MailID;
+      Q.ParamByName('Revision').AsLargeInt := ExpectedRevision;
+      Q.ExecSQL;
+      if Q.RowsAffected <> 1 then raise ENoteImageConflict.Create('revision_conflict');
+      Result := ExpectedRevision + 1;
+    finally Q.Free; end;
+    FConnection.Commit;
+  except if FConnection.InTransaction then FConnection.Rollback;raise; end;
+end;
+
 procedure TDatabase.AddFileLinks(const MailID: string; const NoteID: Integer;
   const Paths: TArray<string>; const Platform: string);
 var P, Before: string;
 begin
   FConnection.StartTransaction;
   try
+    RequireNoteUnlocked(MailID);
     Before := ''; if TNoteHistory.Settings.Enabled then Before := FHistory.Capture(NoteID);
     if FConnection.ExecSQLScalar('SELECT COUNT(*) FROM Note WHERE ID = :N AND MailNotesID = :M AND IsDeleted = 0',
       [NoteID, MailID]) <> 1 then raise Exception.Create('Die ursprüngliche Notiz ist nicht mehr verfügbar.');
@@ -873,6 +918,7 @@ end;
 procedure TDatabase.DeleteFileLink(const MailID, LinkID: string);
 var ID:Integer;Before:string;
 begin
+  RequireNoteUnlocked(MailID);
   FConnection.StartTransaction;
   try
     ID:=FHistory.NoteID(MailID);Before:='';if TNoteHistory.Settings.Enabled then Before:=FHistory.Capture(ID);
@@ -1007,7 +1053,7 @@ begin
       'SELECT ' +
       '  N.ID, M.MailNotesID, N.Content, N.Links, ' +
       '  N.CreatedUTC, N.ModifiedUTC, N.IsFavorite, ' +
-      '  N.IsDeleted, N.DeletedUTC, N.Revision, N.ReminderUTC, N.CompletedUTC, ' +
+      '  N.IsDeleted, N.DeletedUTC, N.Revision, N.ReminderUTC, N.CompletedUTC, N.IsLocked, ' +
       '  M.ItemID, M.ImmutableID, M.InternetMessageID, ' +
       '  M.ConversationID, M.MailboxAddress, M.Subject, ' +
       '  M.SenderName, M.SenderAddress, M.ReceivedUTC ' +
@@ -1039,6 +1085,7 @@ begin
     begin
       Result.ID := Query.FieldByName('ID').AsInteger;
       Result.Revision := Query.FieldByName('Revision').AsLargeInt;
+      Result.IsLocked := Query.FieldByName('IsLocked').AsInteger <> 0;
       Result.ReminderUTC := Query.FieldByName('ReminderUTC').AsString;
       Result.CompletedUTC := Query.FieldByName('CompletedUTC').AsString;
       Result.Content := Query.FieldByName('Content').AsWideString;
@@ -1926,6 +1973,7 @@ begin
 
   if EffectiveMailNotesID = '' then
     Exit;
+  RequireNoteUnlocked(EffectiveMailNotesID);
 
   Query := TFDQuery.Create(nil);
   try
@@ -1959,6 +2007,7 @@ begin
 
   if EffectiveMailNotesID = '' then
     Exit;
+  RequireNoteUnlocked(EffectiveMailNotesID);
 
   if not FConnection.InTransaction then
     FConnection.StartTransaction;
@@ -2236,7 +2285,9 @@ begin
   if OwnTransaction then FConnection.StartTransaction;
 
   try
+    RequireNoteUnlocked(Note.MailNotesID);
     EnsureMailForNote(Note);
+    RequireNoteUnlocked(Note.MailNotesID);
     if ExpectedRevision >= 0 then
     begin
       // A tombstone is absent for an intentional new save, but never matches
@@ -2247,6 +2298,7 @@ begin
       if CurrentRevision <> ExpectedRevision then
         raise ENoteImageConflict.Create('revision_conflict');
     end;
+    Note.IsLocked := False;
     HistoryBefore := '';
     if TNoteHistory.Settings.Enabled then HistoryBefore := FHistory.Capture(FHistory.NoteID(Note.MailNotesID));
     NowUTC := GetCurrentUTC;
@@ -2301,6 +2353,14 @@ begin
     UpdateMailLinks(Note.MailNotesID, Note.Links);
     UpdateSearchEntry(Note.MailNotesID);
     FHistory.Observe(Note.ID, Note.HistorySessionID, HistoryBefore);
+    // The final edit save and lock are one transaction. Invalid uploads or
+    // revision conflicts must leave the note unlocked and the old data intact.
+    if Note.LockAfterSave and TNoteLockSettings.Enabled then
+    begin
+      if ExpectedRevision < 0 then raise EInvalidNoteImage.Create('missing_lock_revision');
+      FConnection.ExecSQL('UPDATE Note SET IsLocked=1 WHERE ID=:ID', [Note.ID]);
+      Note.IsLocked := True;
+    end;
     if OwnTransaction then FConnection.Commit;
   except
     if OwnTransaction and FConnection.InTransaction then
@@ -2315,6 +2375,7 @@ begin
   FConnection.StartTransaction;
   N:=nil;V:=nil;
   try
+    RequireNoteUnlocked(MailID);
     ID:=FHistory.NoteID(MailID);if ID=0 then raise Exception.Create('note_not_found');
     V:=TJSONObject.ParseJSONValue(FHistory.Payload(ID,VersionID));O:=TJSONObject(V);
     N:=LoadNoteByWhere('M.MailNotesID=:MailNotesID','MailNotesID',MailID);if not Assigned(N) then raise Exception.Create('note_not_found');
@@ -2633,6 +2694,7 @@ begin
   if TargetMailNotesID = '' then
     Exit;
 
+  RequireNoteUnlocked(SourceMailNotesID);
   SourceNote := FindByMailNotesID(SourceMailNotesID);
   try
     LinksChanged := False;

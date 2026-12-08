@@ -8,6 +8,7 @@
 
 {$IF Defined(MSWINDOWS)}
   {$R *.res}
+  {$R '..\Resources\Windows\MailNotesIcons.res'}
 {$ENDIF}
 
 {$R *.dres}
@@ -28,6 +29,7 @@ uses
   uAddinDeploy in 'uAddinDeploy.pas',
   uAppInfo in 'uAppInfo.pas',
   uRuntimeConfig in 'uRuntimeConfig.pas',
+  uIconAppearance in 'uIconAppearance.pas',
   uDiagnostics in 'uDiagnostics.pas',
   uVersion in 'uVersion.pas',
   uGithubRelease in 'uGithubRelease.pas',

@@ -1,0 +1,6 @@
+MN_BASE_MONO ICON "MailNotes-monochrome-tray.ico"
+MN_BASE_COLOR ICON "MailNotes-color.ico"
+MN_BASE_MONO_LIGHT ICON "MailNotes-monochrome-light-tray.ico"
+MN_UPDATE_MONO ICON "MailNotes-update-monochrome.ico"
+MN_UPDATE_MONO_LIGHT ICON "MailNotes-update-monochrome-light.ico"
+MN_UPDATE_COLOR ICON "MailNotes-update-color.ico"

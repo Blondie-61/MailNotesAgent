@@ -21,7 +21,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=Output
 OutputBaseFilename=MailNotesAgent-Setup-{#MyAppVersion}
-SetupIconFile=..\Resources\Windows\MN-OK-ALL.ico
+SetupIconFile=..\Resources\Windows\MailNotes-color.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/ultra64
 SolidCompression=yes
@@ -57,7 +57,7 @@ Source: "OpenSSL\*"; DestDir: "{app}"; Flags: ignoreversion
 Source: "VerifyAddin.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "CreateLocalCertificate.ps1"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "RemoveLocalCertificate.ps1"; DestDir: "{app}\Tools"; Flags: ignoreversion
-Source: "..\Resources\Windows\MN-OK-ALL.ico"; DestDir: "{app}"; DestName: "MailNotes.ico"; Flags: ignoreversion
+Source: "..\Resources\Windows\MailNotes-color.ico"; DestDir: "{app}"; DestName: "MailNotes.ico"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\MailNotes Agent"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\MailNotes.ico"

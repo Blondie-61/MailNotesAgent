@@ -48,6 +48,7 @@ type
     procedure autoBackupInterval2; cdecl;
     procedure autoBackupInterval3; cdecl;
     procedure autoBackupOff; cdecl;
+    procedure refreshAppearance(Timer: NSTimer); cdecl;
   end;
 
   TTrayIcon = class;
@@ -76,6 +77,7 @@ type
     procedure autoBackupInterval2; cdecl;
     procedure autoBackupInterval3; cdecl;
     procedure autoBackupOff; cdecl;
+    procedure refreshAppearance(Timer: NSTimer); cdecl;
   end;
 {$ENDIF}
 
@@ -90,10 +92,12 @@ type
   private
     FReminderScheduler: TReminderScheduler;
     FState: TTrayState;
+    FIconStyle: string;
     FRestartRequested: Boolean;
 {$IF Defined(MSWINDOWS)}
     FWindowHandle: HWND;
     FPopupMenu: HMENU;
+    FUseLightInk: Boolean;
     FIconHandle: HICON;
     FIconAdded: Boolean;
     FShutdownMessage: UINT;
@@ -136,6 +140,7 @@ type
     function IconResourceID: Integer;
     function StatusText: string;
 {$ELSEIF Defined(MACOS)}
+    FAppearanceTimer: NSTimer;
     FStatusBar: NSStatusBar;
     FStatusItem: NSStatusItem;
     FPopupMenu: NSMenu;
@@ -178,6 +183,9 @@ type
     function IconFileName: string;
     function StatusText: string;
 {$ENDIF}
+{$IF Defined(MSWINDOWS) or Defined(MACOS)}
+    procedure RefreshAppearance;
+{$ENDIF}
   public
 {$IF Defined(MSWINDOWS)}
     class procedure RequestRunningInstanceShutdown; static;
@@ -200,7 +208,7 @@ implementation
 uses
   System.SysUtils,
   System.IOUtils,
-  uAppPaths
+  uAppPaths, uIconAppearance, uDiagnostics
 {$IF Defined(MSWINDOWS)}
   , Winapi.ShellAPI,
   Winapi.ShlObj,
@@ -217,10 +225,22 @@ uses
   , Macapi.Helpers,
   Macapi.ObjCRuntime,
   uMacAppIdentity,
-  uDiagnostics,
   uAppInfo
 {$ENDIF}
   ;
+
+{$IF Defined(MSWINDOWS) or Defined(MACOS)}
+procedure TTrayIcon.RefreshAppearance;
+begin
+  try
+    if (FIconStyle <> TIconAppearance.Style)
+{$IF Defined(MSWINDOWS)}
+       or (FUseLightInk <> TIconAppearance.UseLightInk)
+{$ENDIF}
+    then UpdateTrayIcon;
+  except on E: Exception do TMNDiagnostics.Error('Appearance', E.Message);end;
+end;
+{$ENDIF}
 
 procedure TTrayIcon.ShowReminderNotification(const Count: Integer);
 var
@@ -274,6 +294,7 @@ const
   WM_MAILNOTES_GRAPH_SIGNIN = WM_APP + 119;
 
   TIMER_AUTO_UPDATE = 2001;
+  TIMER_APPEARANCE = 2002;
   INITIAL_UPDATE_DELAY_MS = 15000;
   DAILY_UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
@@ -336,11 +357,13 @@ begin
   // Die erste Prüfung erfolgt bewusst leicht verzögert, damit der Agent
   // vollständig gestartet ist. Danach wird einmal täglich erneut geprüft.
   SetTimer(FWindowHandle, TIMER_AUTO_UPDATE, INITIAL_UPDATE_DELAY_MS, nil);
+  SetTimer(FWindowHandle, TIMER_APPEARANCE, 1000, nil);
 end;
 
 
 destructor TTrayIcon.Destroy;
 begin
+  if FWindowHandle <> 0 then KillTimer(FWindowHandle, TIMER_APPEARANCE);
   FReminderScheduler.Free;
   if FBackupScheduler <> nil then
   begin
@@ -415,7 +438,9 @@ begin
 
   case Message.Msg of
     WM_TIMER:
-      if Message.WParam = TIMER_AUTO_UPDATE then
+      if Message.WParam = TIMER_APPEARANCE then
+      begin RefreshAppearance;Message.Result := 0;Exit;end
+      else if Message.WParam = TIMER_AUTO_UPDATE then
       begin
         KillTimer(FWindowHandle, TIMER_AUTO_UPDATE);
         StartAutomaticUpdateCheck;
@@ -557,7 +582,14 @@ var
   NotifyData: TNotifyIconData;
   BackupDirectory: string;
 begin
-  NewIcon := CreateMailNotesIcon(IconResourceID);
+  FIconStyle := TIconAppearance.Style;
+  FUseLightInk := TIconAppearance.UseLightInk;
+  NewIcon := 0;
+  if IconResourceID in [0, 3, 6] then
+    NewIcon := LoadImage(HInstance,
+      PChar(TIconAppearance.WindowsResourceName(FIconStyle, IconResourceID = 6, FUseLightInk)),
+      IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
+  if NewIcon = 0 then NewIcon := CreateMailNotesIcon(IconResourceID);
 
   // CopyIcon liefert auch für das Fallback ein eigenes Handle. Dadurch kann
   // FIconHandle beim nächsten Wechsel immer gefahrlos freigegeben werden.
@@ -1275,6 +1307,7 @@ end;
 procedure TTrayIcon.ApplyUpdateCheckResult(const CheckResult: TUpdateCheckResult);
 begin
   FUpdateAvailable := CheckResult.UpdateAvailable;
+  TIconAppearance.SetUpdateAvailable(FUpdateAvailable);
 
   if FUpdateAvailable then
     FLatestVersion := CheckResult.LatestVersion
@@ -1387,10 +1420,6 @@ end;
 
 
 function TTrayIcon.IconResourceID: Integer;
-const
-  // False = farbige Statussymbole, True = Schwarzweiß-Symbole.
-  // Das Update-Symbol bleibt in beiden Fällen blau, damit es eindeutig ist.
-  USE_MONOCHROME_ICONS = False;
 var
   CurrentState: TTrayState;
 begin
@@ -1399,7 +1428,7 @@ begin
   if CurrentState = tsUpdateAvailable then
     Exit(6);
 
-  if USE_MONOCHROME_ICONS then
+  if FIconStyle = 'monochrome' then
   begin
     case CurrentState of
       tsWarning: Result := 4;
@@ -1452,6 +1481,11 @@ begin
   Result := TypeInfo(IMailNotesMenuHandler);
 end;
 
+
+procedure TMacMenuHandler.refreshAppearance(Timer: NSTimer);
+begin
+  if FOwner <> nil then FOwner.RefreshAppearance;
+end;
 
 procedure TMacMenuHandler.showAgentInfo;
 begin
@@ -1592,6 +1626,9 @@ begin
   FMenuHandler := TMacMenuHandler.Create(Self);
 
   CreateStatusItem;
+  FAppearanceTimer := TNSTimer.Wrap(TNSTimer.OCClass.scheduledTimerWithTimeInterval(
+    1.0, FMenuHandler.GetObjectID, sel_getUid('refreshAppearance:'), nil, True));
+  if FAppearanceTimer <> nil then FAppearanceTimer.retain;
   FBackupScheduler := TBackupScheduler.Create(FHttpServer);
   FBackupScheduler.Start;
   FReminderScheduler := TReminderScheduler.Create(FHttpServer,
@@ -1605,6 +1642,8 @@ end;
 
 destructor TTrayIcon.Destroy;
 begin
+  if FAppearanceTimer <> nil then
+  begin FAppearanceTimer.invalidate;FAppearanceTimer.release;FAppearanceTimer := nil;end;
   FReminderScheduler.Free;
   CloseRestoreResult;
   if FBackupScheduler <> nil then
@@ -1790,6 +1829,7 @@ var
   StatusMenuItem: NSMenuItem;
   BackupDirectory: string;
 begin
+  FIconStyle := TIconAppearance.Style;
   ImagePath := TPath.Combine(
     TPath.GetFullPath(TPath.Combine(ExtractFilePath(ParamStr(0)), '..')),
     TPath.Combine(TPath.Combine('Resources', 'StartUp'), IconFileName)
@@ -1805,15 +1845,11 @@ begin
       [ImagePath]
     );
 
-  // Die aktuellen SW-Icons sind gerenderte Graustufen-Icons und keine
-  // echten macOS-Template-Glyphen. Im Template-Modus würde macOS die
-  // komplette Alpha-Silhouette schwarz darstellen ("schwarzer Klotz").
-  //
-  // Außerdem die logische Bildgröße explizit auf Menüleistenformat setzen,
-  // da ein aus .icns geladenes NSImage sonst seine 128x128-Punkt-Größe
-  // beibehalten kann.
-  NewImage.setSize(NSMakeSize(18, 18));
-  NewImage.setTemplate(False);
+  // Only the new alpha-only monochrome base is a template. Existing
+  // warning/error artwork keeps its rendered colors and alpha semantics.
+  if FState = tsOK then NewImage.setSize(NSMakeSize(22, 22))
+  else NewImage.setSize(NSMakeSize(18, 18));
+  NewImage.setTemplate((FIconStyle = 'monochrome') and (FState = tsOK));
   FStatusItem.setImage(NewImage);
 
   if FStatusImage <> nil then
@@ -2091,15 +2127,14 @@ end;
 
 function TTrayIcon.IconFileName: string;
 begin
-  case FState of
-    tsWarning:
-      Result := 'MN-WARN-SW.icns';
-
-    tsError:
-      Result := 'MN-ERR-SW.icns';
-  else
-    Result := 'MN-OK-SW.icns';
-  end;
+  if FState = tsWarning then
+  begin
+    if FIconStyle = 'color' then Result := 'MN-WARN.icns' else Result := 'MN-WARN-SW.icns';
+  end else if FState = tsError then
+  begin
+    if FIconStyle = 'color' then Result := 'MN-ERR.icns' else Result := 'MN-ERR-SW.icns';
+  end else if FIconStyle = 'color' then Result := 'MailNotes-color.icns'
+  else Result := 'MailNotes-monochrome-menu.icns';
 end;
 
 

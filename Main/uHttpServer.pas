@@ -26,7 +26,7 @@ uses
   OpenSSLAPI,
 {$ENDIF}
 
-  uDatabase, uNoteHistory,
+  uDatabase, uNoteHistory, uNoteLockSettings, uIconAppearance,
   uNote,
   uLinkBuffer,
   uRepairQueue,
@@ -71,12 +71,15 @@ type
     procedure HandleFileLinks(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandlePing(AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleHistory(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+    procedure HandleAppearance(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleVersion(AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleStats(AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleDatabasePathGet(AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleDatabasePath(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleDatabaseBackup(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleNotFound(AResponseInfo: TIdHTTPResponseInfo);
+    procedure HandleAutoLockSettings(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+    procedure HandleNoteLock(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleNote(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleNoteImage(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     function NoteImagesJson(const NoteID: Integer): string;
@@ -334,6 +337,9 @@ begin
      TryServeAddinFile(ARequestInfo, AResponseInfo) then
     Exit;
 
+  if SameText(ARequestInfo.Document, '/appearance') then
+  begin HandleAppearance(ARequestInfo, AResponseInfo);Exit;end;
+
   if ARequestInfo.Document.StartsWith('/filelinks') then
   begin HandleFileLinks(ARequestInfo, AResponseInfo); Exit; end;
 
@@ -344,6 +350,10 @@ begin
   // die gemeinsame Datenbank zugreifen kann.
   TMonitor.Enter(FDatabaseLock);
   try
+    if SameText(ARequestInfo.Document, '/note/lock/settings') then
+    begin HandleAutoLockSettings(ARequestInfo, AResponseInfo);Exit;end;
+    if SameText(ARequestInfo.Document, '/note/lock') then
+    begin HandleNoteLock(ARequestInfo, AResponseInfo);Exit;end;
     if SameText(ARequestInfo.Document,'/versioning') or ARequestInfo.Document.StartsWith('/note/versions') then
     begin HandleHistory(ARequestInfo,AResponseInfo);Exit;end;
     if SameText(ARequestInfo.Command, 'POST') then
@@ -395,6 +405,7 @@ begin
     TMonitor.Exit(FDatabaseLock);
   end;
   except
+    on E: ENoteLocked do SendJson(AResponseInfo, '{"error":"note_locked"}', 423);
     on E: Exception do
     begin
       TMNDiagnostics.Error('HTTP', 'exception thread=' + ThreadLabel +
@@ -607,6 +618,7 @@ begin
         try
           if (Note = nil) or (Note.ID = 0) or Note.IsDeleted then
             raise Exception.Create('Bitte zuerst die Notiz speichern.');
+          FDatabase.RequireNoteUnlocked(MailID);
           Subject := Copy(Note.Subject, 1, 200);
           Links := FDatabase.FileLinks(MailID); SetLength(Paths, Length(Links));
           for var I := 0 to High(Links) do Paths[I] := Links[I].Path;
@@ -660,6 +672,7 @@ begin
     end;
     SendJson(AResponseInfo, '{"ok":false,"message":"Unbekannte Dateilink-Anfrage."}', 404);
   except
+    on E: ENoteLocked do SendJson(AResponseInfo, '{"error":"note_locked","message":"Die Notiz ist gesperrt. Bitte zuerst entsperren."}', 423);
     on E: Exception do SendJson(AResponseInfo, '{"ok":false,"message":"' + JsonEscape(E.Message) + '"}', 400);
   end;
 end;
@@ -698,9 +711,34 @@ begin
     end else begin SendJson(AResponseInfo,'{"error":"not_found"}',404);Exit;end;
     SendJson(AResponseInfo,'{"ok":true}');
   except
+    on E:ENoteLocked do SendJson(AResponseInfo,'{"error":"note_locked"}',423);
     on E:ENoteImageConflict do SendJson(AResponseInfo,'{"error":"revision_conflict"}',409);
     on E:Exception do SendJson(AResponseInfo,'{"error":"'+JsonEscape(E.Message)+'"}',400);
   end;
+end;
+
+procedure THttpServer.HandleAppearance(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+var Style, Origin, Scheme: string;
+begin
+  try
+    Origin := ARequestInfo.RawHeaders.Values['Origin'];
+    if TRuntimeConfig.UseHttps then Scheme := 'https://' else Scheme := 'http://';
+    if (Origin <> '') and not TRuntimeConfig.IsAllowedCorsOrigin(Origin) and
+       not SameText(Origin, Scheme + 'localhost:' + TRuntimeConfig.HttpPort.ToString) and
+       not SameText(Origin, Scheme + '127.0.0.1:' + TRuntimeConfig.HttpPort.ToString) then
+    begin SendJson(AResponseInfo, '{"error":"origin_not_allowed"}', 403);Exit;end;
+    if SameText(ARequestInfo.Command, 'POST') then
+    begin
+      if ARequestInfo.RawHeaders.Values['X-MailNotes-Appearance'] <> '1' then
+      begin SendJson(AResponseInfo, '{"error":"missing_appearance_header"}', 403);Exit;end;
+      Style := ARequestInfo.Params.Values['iconStyle'];
+      if (Style <> 'monochrome') and (Style <> 'color') then
+      begin SendJson(AResponseInfo, '{"error":"invalid_icon_style"}', 400);Exit;end;
+      TIconAppearance.SetStyle(Style);
+    end else if not SameText(ARequestInfo.Command, 'GET') then
+    begin SendJson(AResponseInfo, '{"error":"method_not_allowed"}', 405);Exit;end;
+    SendJson(AResponseInfo, TIconAppearance.Json);
+  except on E: Exception do SendJson(AResponseInfo, '{"error":"appearance_unavailable"}', 500);end;
 end;
 
 procedure THttpServer.HandleVersion(AResponseInfo: TIdHTTPResponseInfo);
@@ -709,7 +747,7 @@ begin
     AResponseInfo,
     '{' +
     '"name":"MailNotesAgent",' +
-    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true,"noteVersions":true},' +
+    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true,"noteVersions":true,"iconAppearance":true,"noteLock":true,"noteAutoLock":true},' +
     '"debugEnabled":' + LowerCase(BoolToStr(TMNDiagnostics.DebugEnabled, True)) + ',' +
     '"version":"' + JsonEscape(TAppInfo.Version) + '",' +
     '"platform":"' + JsonEscape(TAppInfo.PlatformName) + '",' +
@@ -870,6 +908,52 @@ begin
   end;
 end;
 
+procedure THttpServer.HandleAutoLockSettings(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+var Value, Origin, Scheme: string;
+begin
+  Origin := ARequestInfo.RawHeaders.Values['Origin'];
+  if TRuntimeConfig.UseHttps then Scheme := 'https://' else Scheme := 'http://';
+  if (Origin <> '') and not TRuntimeConfig.IsAllowedCorsOrigin(Origin) and
+     not SameText(Origin, Scheme + 'localhost:' + TRuntimeConfig.HttpPort.ToString) and
+     not SameText(Origin, Scheme + '127.0.0.1:' + TRuntimeConfig.HttpPort.ToString) then
+  begin SendJson(AResponseInfo, '{"error":"origin_not_allowed"}', 403);Exit;end;
+  if SameText(ARequestInfo.Command, 'POST') then
+  begin
+    if ARequestInfo.RawHeaders.Values['X-MailNotes-Lock'] <> '1' then
+    begin SendJson(AResponseInfo, '{"error":"missing_lock_header"}', 403);Exit;end;
+    Value := ARequestInfo.Params.Values['enabled'];
+    if (Value <> '0') and (Value <> '1') then
+    begin SendJson(AResponseInfo, '{"error":"invalid_enabled"}', 400);Exit;end;
+    TNoteLockSettings.SetEnabled(Value = '1');
+  end else if not SameText(ARequestInfo.Command, 'GET') then
+  begin SendJson(AResponseInfo, '{"error":"method_not_allowed"}', 405);Exit;end;
+  SendJson(AResponseInfo, TNoteLockSettings.Json);
+end;
+
+procedure THttpServer.HandleNoteLock(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+var MailID, Value, Origin, Scheme: string; Revision, NewRevision: Int64;
+begin
+  if not SameText(ARequestInfo.Command, 'POST') then
+  begin SendJson(AResponseInfo, '{"error":"method_not_allowed"}', 405);Exit;end;
+  Origin := ARequestInfo.RawHeaders.Values['Origin'];
+  if TRuntimeConfig.UseHttps then Scheme := 'https://' else Scheme := 'http://';
+  if (Origin <> '') and not TRuntimeConfig.IsAllowedCorsOrigin(Origin) and
+     not SameText(Origin, Scheme + 'localhost:' + TRuntimeConfig.HttpPort.ToString) and
+     not SameText(Origin, Scheme + '127.0.0.1:' + TRuntimeConfig.HttpPort.ToString) then
+  begin SendJson(AResponseInfo, '{"error":"origin_not_allowed"}', 403);Exit;end;
+  if ARequestInfo.RawHeaders.Values['X-MailNotes-Lock'] <> '1' then
+  begin SendJson(AResponseInfo, '{"error":"missing_lock_header"}', 403);Exit;end;
+  MailID := ARequestInfo.Params.Values['mailNotesId'];
+  Value := ARequestInfo.Params.Values['locked'];
+  if (MailID = '') or ((Value <> 'true') and (Value <> 'false')) or
+     not TryStrToInt64(ARequestInfo.Params.Values['expectedRevision'], Revision) or (Revision < 1) then
+  begin SendJson(AResponseInfo, '{"error":"invalid_lock_request"}', 400);Exit;end;
+  try
+    NewRevision := FDatabase.SetNoteLocked(MailID, Value = 'true', Revision);
+    SendJson(AResponseInfo, '{"locked":' + Value + ',"revision":' + NewRevision.ToString + '}');
+  except on E: ENoteImageConflict do SendJson(AResponseInfo, '{"error":"revision_conflict"}', 409);end;
+end;
+
 procedure THttpServer.HandleNote(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
 var
   MailNotesID: string;
@@ -955,6 +1039,7 @@ begin
       AResponseInfo,
       '{' +
       '"found":true,' +
+      '"isLocked":' + LowerCase(BoolToStr(Note.IsLocked, True)) + ',' +
       '"revision":' + Note.Revision.ToString + ',' +
       '"reminderUtc":"' + JsonEscape(Note.ReminderUTC) + '",' +
       '"completedUtc":"' + JsonEscape(Note.CompletedUTC) + '",' +
@@ -1173,6 +1258,12 @@ begin
             );
         end;
 
+        if (RequestObject <> nil) and (RequestObject.GetValue('lockAfterSave') <> nil) then
+        begin
+          if not (RequestObject.GetValue('lockAfterSave') is TJSONBool) then
+            raise EInvalidNoteImage.Create('invalid_lock_after_save');
+          Note.LockAfterSave := TJSONBool(RequestObject.GetValue('lockAfterSave')).AsBoolean;
+        end;
         Note.HistorySessionID:=ReadString('historySessionId');
         FDatabase.Save(Note, ExpectedRevision, Uploads);
 
@@ -1180,6 +1271,7 @@ begin
           AResponseInfo,
           '{' +
           '"saved":true,' +
+          '"isLocked":' + LowerCase(BoolToStr(Note.IsLocked, True)) + ',' +
           '"revision":' + Note.Revision.ToString + ',' +
           '"id":' + Note.ID.ToString + ',' +
           '"mailNotesId":"' + JsonEscape(Note.MailNotesID) + '",' +
@@ -1192,6 +1284,7 @@ begin
         Note.Free;
       end;
     except
+      on E: ENoteLocked do SendJson(AResponseInfo, '{"error":"note_locked"}', 423);
       on E: ENoteImageConflict do
         SendJson(AResponseInfo, '{"error":"' + JsonEscape(E.Message) + '"}', 409);
       on E: ENoteImageTooLarge do
@@ -2246,7 +2339,7 @@ begin
   AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Origin'] := Origin;
   AResponseInfo.CustomHeaders.Values['Vary'] := 'Origin';
   AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Methods'] := 'GET, POST, DELETE, OPTIONS';
-  AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Headers'] := 'Content-Type, X-MailNotes-FileLinks';
+  AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Headers'] := 'Content-Type, X-MailNotes-FileLinks, X-MailNotes-Appearance, X-MailNotes-Lock';
   AResponseInfo.CustomHeaders.Values['Access-Control-Max-Age'] := '600';
 end;
 

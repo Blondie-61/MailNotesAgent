@@ -197,6 +197,7 @@
         <VerInfo_Release>1</VerInfo_Release>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base_Win32)'!=''">
+        <Icon_MainIcon>..\Resources\Windows\MailNotes-color.ico</Icon_MainIcon>
         <DCC_UsePackage>vclwinx;fmx;vclie;DbxCommonDriver;bindengine;IndyIPCommon;VCLRESTComponents;FireDACCommonODBC;FireDACCommonDriver;IndyProtocols;vclx;Skia.Package.RTL;IndyIPClient;dbxcds;vcledge;bindcompvclwinx;FmxTeeUI;bindcompfmx;inetdb;FireDACSqliteDriver;DbxClientDriver;Tee;soapmidas;vclactnband;TeeUI;fmxFireDAC;dbexpress;DBXMySQLDriver;VclSmp;inet;fmxase;vcltouch;dbrtl;Skia.Package.FMX;fmxdae;TeeDB;FireDACMSAccDriver;CustomIPTransport;vcldsnap;DBXInterBaseDriver;IndySystem;Skia.Package.VCL;vcldb;VirtualTreesR;vclFireDAC;bindcomp;FireDACCommon;inetstn;IndyCore;RESTBackendComponents;bindcompdbx;rtl;FireDACMySQLDriver;FireDACADSDriver;RESTComponents;DBXSqliteDriver;vcl;IndyIPServer;dsnapxml;dsnapcon;adortl;vclimg;FireDACPgDriver;FireDAC;inetdbxpress;xmlrtl;tethering;bindcompvcl;dsnap;CloudService;fmxobj;bindcompvclsmp;FMXTee;soaprtl;soapserver;FireDACIBDriver;$(DCC_UsePackage)</DCC_UsePackage>
         <DCC_Namespace>Winapi;System.Win;Data.Win;Datasnap.Win;Web.Win;Soap.Win;Xml.Win;Bde;$(DCC_Namespace)</DCC_Namespace>
         <BT_BuildType>Debug</BT_BuildType>
@@ -213,6 +214,7 @@
         <VerInfo_Build>1</VerInfo_Build>
     </PropertyGroup>
     <PropertyGroup Condition="'$(Base_Win64)'!=''">
+        <Icon_MainIcon>..\Resources\Windows\MailNotes-color.ico</Icon_MainIcon>
         <DCC_UnitSearchPath>..\Compatibility\IndySecOpenSSL;C:\Delphi-Projekte\Komponenten\IndySecOpenSSL\src;C:\Delphi-Projekte\Komponenten\IndySecOpenSSL\src\opensslHdrs;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
         <DCC_Define>USE_OPENSSL;$(DCC_Define)</DCC_Define>
         <VerInfo_IncludeVerInfo>true</VerInfo_IncludeVerInfo>
@@ -287,7 +289,7 @@
     <PropertyGroup Condition="'$(Cfg_2_Win64)'!=''">
         <VerInfo_IncludeVerInfo>true</VerInfo_IncludeVerInfo>
         <VerInfo_Locale>1031</VerInfo_Locale>
-        <Icon_MainIcon>..\Resources\Windows\MN-OK-ALL.ico</Icon_MainIcon>
+        <Icon_MainIcon>..\Resources\Windows\MailNotes-color.ico</Icon_MainIcon>
         <VerInfo_MinorVer>4</VerInfo_MinorVer>
         <VerInfo_Keys>CompanyName=;FileDescription=MailNotes Agent;FileVersion=1.4.1.1;InternalName=MailNotesAgent;LegalCopyright=Copyright © 2026;LegalTrademarks=;OriginalFilename=MailNotesAgent.exe;ProgramID=com.embarcadero.$(MSBuildProjectName);ProductName=MailNotes Agent;ProductVersion=1.4.1.1;Comments=Lokaler Agent für MailNotes Idea&amp;Developement by Gerhard Waldhelm</VerInfo_Keys>
         <VerInfo_Release>1</VerInfo_Release>
@@ -323,7 +325,7 @@
         <DCCReference Include="uStatusLogo.pas"/>
         <DCCReference Include="uStatusDialog.pas"/>
         <DCCReference Include="uTrayIcon.pas"/>
-        <RcItem Include="..\Resources\Windows\MN-OK-ALL.ico">
+        <RcItem Include="..\Resources\Windows\MailNotes-color.ico">
             <ResourceType>ICON</ResourceType>
             <ResourceId>Icon_1</ResourceId>
         </RcItem>
@@ -401,19 +403,65 @@
                         <Overwrite>true</Overwrite>
                     </Platform>
                 </DeployFile>
-                <DeployFile LocalName="..\Resources\MacOS\MN-OK.icns" Configuration="Debug" Class="File">
+                <DeployFile LocalName="..\Resources\MacOS\MailNotes-color.icns" Configuration="Debug" Class="File">
                     <Platform Name="OSXARM64">
                         <RemoteDir>Contents\Resources</RemoteDir>
                         <RemoteName>MailNotesAgent.icns</RemoteName>
                         <Overwrite>true</Overwrite>
                     </Platform>
                 </DeployFile>
-                <DeployFile LocalName="..\Resources\MacOS\MN-OK.icns" Configuration="Release" Class="File">
+                <DeployFile LocalName="..\Resources\MacOS\MailNotes-color.icns" Configuration="Release" Class="File">
                     <Platform Name="OSXARM64">
                         <RemoteDir>Contents\Resources</RemoteDir>
                         <RemoteName>MailNotesAgent.icns</RemoteName>
                         <Overwrite>true</Overwrite>
                     </Platform>
+                </DeployFile>
+                <DeployFile LocalName="..\Resources\MacOS\MailNotes-monochrome.icns" Configuration="Debug" Class="File">
+                    <Platform Name="OSXARM64">
+                        <RemoteDir>Contents\Resources\StartUp</RemoteDir>
+                        <RemoteName>MailNotes-monochrome.icns</RemoteName>
+                        <Overwrite>true</Overwrite>
+                    </Platform>
+                </DeployFile>
+                <DeployFile LocalName="..\Resources\MacOS\MailNotes-color.icns" Configuration="Debug" Class="File">
+                    <Platform Name="OSXARM64">
+                        <RemoteDir>Contents\Resources\StartUp</RemoteDir>
+                        <RemoteName>MailNotes-color.icns</RemoteName>
+                        <Overwrite>true</Overwrite>
+                    </Platform>
+                </DeployFile>
+                <DeployFile LocalName="..\Resources\MacOS\MailNotes-monochrome.icns" Configuration="Release" Class="File">
+                    <Platform Name="OSXARM64">
+                        <RemoteDir>Contents\Resources\StartUp</RemoteDir>
+                        <RemoteName>MailNotes-monochrome.icns</RemoteName>
+                        <Overwrite>true</Overwrite>
+                    </Platform>
+                </DeployFile>
+                <DeployFile LocalName="..\Resources\MacOS\MailNotes-color.icns" Configuration="Release" Class="File">
+                    <Platform Name="OSXARM64">
+                        <RemoteDir>Contents\Resources\StartUp</RemoteDir>
+                        <RemoteName>MailNotes-color.icns</RemoteName>
+                        <Overwrite>true</Overwrite>
+                    </Platform>
+                </DeployFile>
+                <DeployFile LocalName="..\Resources\MacOS\MN-WARN.icns" Configuration="Debug" Class="File">
+                    <Platform Name="OSXARM64"><RemoteDir>Contents\Resources\StartUp</RemoteDir><RemoteName>MN-WARN.icns</RemoteName><Overwrite>true</Overwrite></Platform>
+                </DeployFile>
+                <DeployFile LocalName="..\Resources\MacOS\MN-ERR.icns" Configuration="Debug" Class="File">
+                    <Platform Name="OSXARM64"><RemoteDir>Contents\Resources\StartUp</RemoteDir><RemoteName>MN-ERR.icns</RemoteName><Overwrite>true</Overwrite></Platform>
+                </DeployFile>
+                <DeployFile LocalName="..\Resources\MacOS\MN-WARN.icns" Configuration="Release" Class="File">
+                    <Platform Name="OSXARM64"><RemoteDir>Contents\Resources\StartUp</RemoteDir><RemoteName>MN-WARN.icns</RemoteName><Overwrite>true</Overwrite></Platform>
+                </DeployFile>
+                <DeployFile LocalName="..\Resources\MacOS\MN-ERR.icns" Configuration="Release" Class="File">
+                    <Platform Name="OSXARM64"><RemoteDir>Contents\Resources\StartUp</RemoteDir><RemoteName>MN-ERR.icns</RemoteName><Overwrite>true</Overwrite></Platform>
+                </DeployFile>
+                <DeployFile LocalName="..\Resources\MacOS\MailNotes-monochrome-menu.icns" Configuration="Debug" Class="File">
+                    <Platform Name="OSXARM64"><RemoteDir>Contents\Resources\StartUp</RemoteDir><RemoteName>MailNotes-monochrome-menu.icns</RemoteName><Overwrite>true</Overwrite></Platform>
+                </DeployFile>
+                <DeployFile LocalName="..\Resources\MacOS\MailNotes-monochrome-menu.icns" Configuration="Release" Class="File">
+                    <Platform Name="OSXARM64"><RemoteDir>Contents\Resources\StartUp</RemoteDir><RemoteName>MailNotes-monochrome-menu.icns</RemoteName><Overwrite>true</Overwrite></Platform>
                 </DeployFile>
                 <DeployFile LocalName="..\Resources\MacOS\MN-WARN-SW.icns" Configuration="Release" Class="File">
                     <Platform Name="OSXARM64">
@@ -435,20 +483,20 @@
                         <Overwrite>true</Overwrite>
                     </Platform>
                 </DeployFile>
-                <DeployFile LocalName="..\Resources\Windows\MN-OK-ALL.ico" Configuration="Debug" Class="ProjectFile">
+                <DeployFile LocalName="..\Resources\Windows\MailNotes-color.ico" Configuration="Debug" Class="ProjectFile">
                     <Platform Name="OSXARM64">
                         <RemoteDir>Contents\Resources\StartUp\</RemoteDir>
                         <Overwrite>true</Overwrite>
                     </Platform>
                 </DeployFile>
-                <DeployFile LocalName="..\Resources\Windows\MN-OK-ALL.ico" Configuration="Release" Class="ProjectFile">
+                <DeployFile LocalName="..\Resources\Windows\MailNotes-color.ico" Configuration="Release" Class="ProjectFile">
                     <Platform Name="OSXARM64">
                         <RemoteDir>Contents\Resources\StartUp\</RemoteDir>
                         <Enabled>false</Enabled>
                         <Overwrite>true</Overwrite>
                     </Platform>
                 </DeployFile>
-                <DeployFile LocalName="..\Resources\Windows\MN-OK-ALL.ico" Configuration="Release" Class="ProjectFile">
+                <DeployFile LocalName="..\Resources\Windows\MailNotes-color.ico" Configuration="Release" Class="ProjectFile">
                     <Platform Name="Win64">
                         <RemoteDir>.\</RemoteDir>
                         <Overwrite>true</Overwrite>
@@ -1477,6 +1525,9 @@
         </BorlandProject>
         <ProjectFileVersion>12</ProjectFileVersion>
     </ProjectExtensions>
+    <Target Name="BuildMailNotesIcons" BeforeTargets="BeforeBuild" Condition="'$(Platform)'=='Win64' Or '$(Platform)'=='Win32'">
+        <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\Resources\Windows" Command="&quot;$(BDS)\bin\brcc32.exe&quot; -foMailNotesIcons.res MailNotesIcons.rc" />
+    </Target>
     <Import Project="$(BDS)\Bin\CodeGear.Delphi.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Delphi.Targets')"/>
     <Import Project="$(APPDATA)\Embarcadero\$(BDSAPPDATABASEDIR)\$(PRODUCTVERSION)\UserTools.proj" Condition="Exists('$(APPDATA)\Embarcadero\$(BDSAPPDATABASEDIR)\$(PRODUCTVERSION)\UserTools.proj')"/>
     <Import Project="$(MSBuildProjectName).deployproj" Condition="Exists('$(MSBuildProjectName).deployproj')"/>

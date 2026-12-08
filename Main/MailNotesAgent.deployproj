@@ -15,7 +15,47 @@
     <ItemGroup Condition="'$(Platform)'=='Android64'"/>
     <ItemGroup Condition="'$(Platform)'=='Android'"/>
     <ItemGroup Condition="'$(Platform)'=='OSXARM64'">
-        <DeployFile Include="..\Resources\MacOS\MN-OK.icns" Condition="'$(Config)'=='Debug'">
+        <DeployFile Include="..\Resources\MacOS\MailNotes-monochrome-menu.icns" Condition="'$(Config)'=='Debug'">
+            <RemoteDir>MailNotesAgent.app\Contents\Resources\StartUp\</RemoteDir><RemoteName>MailNotes-monochrome-menu.icns</RemoteName><DeployClass>File</DeployClass><Operation>0</Operation><Overwrite>True</Overwrite><Required>True</Required>
+        </DeployFile>
+        <DeployFile Include="..\Resources\MacOS\MailNotes-monochrome-menu.icns" Condition="'$(Config)'=='Release'">
+            <RemoteDir>MailNotesAgent.app\Contents\Resources\StartUp\</RemoteDir><RemoteName>MailNotes-monochrome-menu.icns</RemoteName><DeployClass>File</DeployClass><Operation>0</Operation><Overwrite>True</Overwrite><Required>True</Required>
+        </DeployFile>
+
+        <DeployFile Include="..\Resources\MacOS\MN-WARN.icns" Condition="'$(Config)'=='Debug'">
+            <RemoteDir>MailNotesAgent.app\Contents\Resources\StartUp\</RemoteDir><RemoteName>MN-WARN.icns</RemoteName><DeployClass>File</DeployClass><Operation>0</Operation><Overwrite>True</Overwrite><Required>True</Required>
+        </DeployFile>
+        <DeployFile Include="..\Resources\MacOS\MN-ERR.icns" Condition="'$(Config)'=='Debug'">
+            <RemoteDir>MailNotesAgent.app\Contents\Resources\StartUp\</RemoteDir><RemoteName>MN-ERR.icns</RemoteName><DeployClass>File</DeployClass><Operation>0</Operation><Overwrite>True</Overwrite><Required>True</Required>
+        </DeployFile>
+        <DeployFile Include="..\Resources\MacOS\MN-WARN.icns" Condition="'$(Config)'=='Release'">
+            <RemoteDir>MailNotesAgent.app\Contents\Resources\StartUp\</RemoteDir><RemoteName>MN-WARN.icns</RemoteName><DeployClass>File</DeployClass><Operation>0</Operation><Overwrite>True</Overwrite><Required>True</Required>
+        </DeployFile>
+        <DeployFile Include="..\Resources\MacOS\MN-ERR.icns" Condition="'$(Config)'=='Release'">
+            <RemoteDir>MailNotesAgent.app\Contents\Resources\StartUp\</RemoteDir><RemoteName>MN-ERR.icns</RemoteName><DeployClass>File</DeployClass><Operation>0</Operation><Overwrite>True</Overwrite><Required>True</Required>
+        </DeployFile>
+
+        <DeployFile Include="..\Resources\MacOS\MailNotes-monochrome.icns" Condition="'$(Config)'=='Debug'">
+            <RemoteDir>MailNotesAgent.app\Contents\Resources\StartUp\</RemoteDir>
+            <RemoteName>MailNotes-monochrome.icns</RemoteName>
+            <DeployClass>File</DeployClass><Operation>0</Operation><Overwrite>True</Overwrite><Required>True</Required>
+        </DeployFile>
+        <DeployFile Include="..\Resources\MacOS\MailNotes-color.icns" Condition="'$(Config)'=='Debug'">
+            <RemoteDir>MailNotesAgent.app\Contents\Resources\StartUp\</RemoteDir>
+            <RemoteName>MailNotes-color.icns</RemoteName>
+            <DeployClass>File</DeployClass><Operation>0</Operation><Overwrite>True</Overwrite><Required>True</Required>
+        </DeployFile>
+        <DeployFile Include="..\Resources\MacOS\MailNotes-monochrome.icns" Condition="'$(Config)'=='Release'">
+            <RemoteDir>MailNotesAgent.app\Contents\Resources\StartUp\</RemoteDir>
+            <RemoteName>MailNotes-monochrome.icns</RemoteName>
+            <DeployClass>File</DeployClass><Operation>0</Operation><Overwrite>True</Overwrite><Required>True</Required>
+        </DeployFile>
+        <DeployFile Include="..\Resources\MacOS\MailNotes-color.icns" Condition="'$(Config)'=='Release'">
+            <RemoteDir>MailNotesAgent.app\Contents\Resources\StartUp\</RemoteDir>
+            <RemoteName>MailNotes-color.icns</RemoteName>
+            <DeployClass>File</DeployClass><Operation>0</Operation><Overwrite>True</Overwrite><Required>True</Required>
+        </DeployFile>
+        <DeployFile Include="..\Resources\MacOS\MailNotes-color.icns" Condition="'$(Config)'=='Debug'">
             <RemoteDir>MailNotesAgent.app\Contents\Resources\</RemoteDir>
             <RemoteName>MailNotesAgent.icns</RemoteName>
             <DeployClass>File</DeployClass>
@@ -23,7 +63,7 @@
             <Overwrite>True</Overwrite>
             <Required>True</Required>
         </DeployFile>
-        <DeployFile Include="..\Resources\MacOS\MN-OK.icns" Condition="'$(Config)'=='Release'">
+        <DeployFile Include="..\Resources\MacOS\MailNotes-color.icns" Condition="'$(Config)'=='Release'">
             <RemoteDir>MailNotesAgent.app\Contents\Resources\</RemoteDir>
             <RemoteName>MailNotesAgent.icns</RemoteName>
             <DeployClass>File</DeployClass>

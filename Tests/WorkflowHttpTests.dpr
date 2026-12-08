@@ -29,6 +29,36 @@ begin
       try
         Writeln('HTTP test HTTPS=', TRuntimeConfig.UseHttps, ' port=', TRuntimeConfig.HttpPort);
         Server.Start;
+        Stage := 'Icon appearance';
+        Response := Client.Get('http://127.0.0.1:48580/appearance');
+        Obj := TJSONObject.ParseJSONValue(Response) as TJSONObject;
+        try Check(Obj.GetValue<string>('iconStyle') = 'monochrome', 'Default monochrome');finally Obj.Free;end;
+        var AppearanceBody := TStringList.Create;
+        try
+          AppearanceBody.Values['iconStyle'] := 'color';
+          var AppearanceRejected := False;
+          try Client.Post('http://127.0.0.1:48580/appearance', AppearanceBody);
+          except on E: Exception do AppearanceRejected := Client.ResponseCode = 403;end;
+          Check(AppearanceRejected, 'Appearance POST requires header');
+          Client.Request.CustomHeaders.Values['X-MailNotes-Appearance'] := '1';
+          Response := Client.Post('http://127.0.0.1:48580/appearance', AppearanceBody);
+          Obj := TJSONObject.ParseJSONValue(Response) as TJSONObject;
+          try Check(Obj.GetValue<string>('iconStyle') = 'color', 'Color choice saved');finally Obj.Free;end;
+          Check(Client.Get('http://127.0.0.1:48580/appearance').Contains('"color"'), 'Choice persists in subsequent GET');
+          AppearanceBody.Values['iconStyle'] := 'invalid';AppearanceRejected := False;
+          try Client.Post('http://127.0.0.1:48580/appearance', AppearanceBody);
+          except on E: Exception do AppearanceRejected := Client.ResponseCode = 400;end;
+          Check(AppearanceRejected and Client.Get('http://127.0.0.1:48580/appearance').Contains('"color"'), 'Invalid style does not overwrite choice');
+          AppearanceBody.Values['iconStyle'] := 'monochrome';
+          Client.Request.CustomHeaders.Values['Origin'] := 'https://unrelated.invalid';AppearanceRejected := False;
+          try Client.Post('http://127.0.0.1:48580/appearance', AppearanceBody);
+          except on E: Exception do AppearanceRejected := Client.ResponseCode = 403;end;
+          Check(AppearanceRejected, 'Unrelated origin cannot change appearance');
+          Client.Request.CustomHeaders.Values['Origin'] := '';
+          Client.Post('http://127.0.0.1:48580/appearance', AppearanceBody);
+          Client.Request.CustomHeaders.Values['X-MailNotes-Appearance'] := '';
+        finally AppearanceBody.Free;end;
+        Writeln('PASS appearance API: default, persistence, invalid values, header and origin guard');
         Client.Request.ContentType := 'application/json';
         Body := TStringStream.Create('{"messageId":"<workflow-http@example.invalid>","content":"HTTP workflow","links":"[]","expectedRevision":0,"reminderUtc":"2000-01-01T10:00:00.000Z","completedUtc":"","imageUploads":[]}', TEncoding.UTF8);
         Stage := 'POST at test line 30';
