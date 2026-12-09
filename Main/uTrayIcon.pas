@@ -32,6 +32,9 @@ type
   IMailNotesMenuHandler = interface(NSObject)
     ['{B461B6E4-B0A8-47D2-A8DC-536494CEAA3D}']
     procedure showAgentInfo; cdecl;
+    procedure showStickyNotes; cdecl;
+    procedure showStickyNote(sender:Pointer); cdecl;
+    procedure menuWillOpen(menu:NSMenu); cdecl;
     procedure revealAgentInFinder; cdecl;
     procedure revealDatabaseInFinder; cdecl;
     procedure revealConfigInFinder; cdecl;
@@ -61,6 +64,9 @@ type
   public
     constructor Create(const AOwner: TTrayIcon);
     procedure showAgentInfo; cdecl;
+    procedure showStickyNotes; cdecl;
+    procedure showStickyNote(sender:Pointer); cdecl;
+    procedure menuWillOpen(menu:NSMenu); cdecl;
     procedure revealAgentInFinder; cdecl;
     procedure revealDatabaseInFinder; cdecl;
     procedure revealConfigInFinder; cdecl;
@@ -97,6 +103,7 @@ type
 {$IF Defined(MSWINDOWS)}
     FWindowHandle: HWND;
     FPopupMenu: HMENU;
+    FStickyMenu:HMENU;FStickyMenuIDs:TArray<string>;
     FUseLightInk: Boolean;
     FIconHandle: HICON;
     FIconAdded: Boolean;
@@ -144,6 +151,7 @@ type
     FStatusBar: NSStatusBar;
     FStatusItem: NSStatusItem;
     FPopupMenu: NSMenu;
+    FStickyMenu:NSMenu;
     FStatusImage: NSImage;
     FMenuHandler: TMacMenuHandler;
     FInfoWindow: NSWindow;
@@ -184,9 +192,13 @@ type
     function StatusText: string;
 {$ENDIF}
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
+    procedure RefreshStickyMenu;
     procedure RefreshAppearance;
 {$ENDIF}
   public
+{$IF Defined(MAILNOTES_STICKY_TEST)}
+    class function TestStickyMenu(Server:THttpServer;const ID:string):Boolean;static;
+{$ENDIF}
 {$IF Defined(MSWINDOWS)}
     class procedure RequestRunningInstanceShutdown; static;
 {$ENDIF}
@@ -206,7 +218,7 @@ type
 implementation
 
 uses
-  System.SysUtils,
+  System.SysUtils, System.JSON,
   System.IOUtils,
   uAppPaths, uIconAppearance, uDiagnostics
 {$IF Defined(MSWINDOWS)}
@@ -228,6 +240,89 @@ uses
   uAppInfo
 {$ENDIF}
   ;
+
+{$IFDEF MACOS}
+type
+  IStickyMenuDelegateTarget = interface(NSMenu)
+    ['{C5174E71-E635-4A5E-AF29-57AE1C99BECB}']
+    [MethodName('setDelegate:')]
+    procedure setMenuDelegate(value:Pointer);cdecl;
+  end;
+  TStickyMenuDelegateTarget = class(TOCGenericImport<NSMenuClass,IStickyMenuDelegateTarget>) end;
+{$ENDIF}
+const MENU_STICKY_NOTES = 1038;
+
+{$IF Defined(MSWINDOWS) or Defined(MACOS)}
+procedure TTrayIcon.RefreshStickyMenu;
+var Notes:TJSONArray;Caption,ID:string;
+{$IFDEF MSWINDOWS}var Flags:UINT;{$ELSE}var Item:NSMenuItem;{$ENDIF}
+begin
+{$IFDEF MSWINDOWS}  if FStickyMenu=0 then Exit;
+  while GetMenuItemCount(FStickyMenu)>0 do DeleteMenu(FStickyMenu,0,MF_BYPOSITION);FStickyMenuIDs:=nil;
+{$ELSE}  if FStickyMenu=nil then Exit;FStickyMenu.removeAllItems;{$ENDIF}
+
+  Notes:=nil;
+  try
+    if FHttpServer<>nil then Notes:=FHttpServer.StickyNotesList;
+    if (Notes=nil) or (Notes.Count=0) then begin
+{$IFDEF MSWINDOWS}AppendMenu(FStickyMenu,MF_STRING or MF_GRAYED,0,'Keine Haftnotizen');
+{$ELSE}Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr('Keine Haftnotizen'),nil,StrToNSStr('')));Item.setEnabled(False);FStickyMenu.addItem(Item);Item.release;{$ENDIF}
+    end else for var Note in Notes do begin
+      Caption:=Note.GetValue<string>('title');if Caption='' then Caption:='Haftnotiz';if Length(Caption)>80 then Caption:=Copy(Caption,1,77)+'...';
+      ID:=Note.GetValue<string>('id');
+{$IFDEF MSWINDOWS}
+      if Length(FStickyMenuIDs)>=5000 then Break;Flags:=MF_STRING;if Note.GetValue<Boolean>('visible') then Flags:=Flags or MF_CHECKED;
+      AppendMenu(FStickyMenu,Flags,30000+Length(FStickyMenuIDs),PChar(Caption));FStickyMenuIDs:=FStickyMenuIDs+[ID];
+{$ELSE}
+      Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr(Caption),sel_getUid('showStickyNote:'),StrToNSStr('')));
+      Item.setTarget(FMenuHandler.GetObjectID);Item.setRepresentedObject((StrToNSStr(ID) as ILocalObject).GetObjectID);
+      if Note.GetValue<Boolean>('visible') then Item.setState(1) else Item.setState(0);
+      FStickyMenu.addItem(Item);Item.release;
+{$ENDIF}
+    end;
+  except on E:Exception do TMNDiagnostics.Error('StickyMenu',E.Message);end;
+  Notes.Free;
+{$IFDEF MSWINDOWS}
+  AppendMenu(FStickyMenu,MF_SEPARATOR,0,nil);AppendMenu(FStickyMenu,MF_STRING,MENU_STICKY_NOTES,'Verwalten ...');
+{$ELSE}
+  FStickyMenu.addItem(TNSMenuItem.Wrap(TNSMenuItem.OCClass.separatorItem));
+  Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr('Verwalten ...'),sel_getUid('showStickyNotes'),StrToNSStr('')));
+  Item.setTarget(FMenuHandler.GetObjectID);FStickyMenu.addItem(Item);Item.release;
+{$ENDIF}
+end;
+{$ENDIF}
+
+{$IF Defined(MAILNOTES_STICKY_TEST)}
+class function TTrayIcon.TestStickyMenu(Server:THttpServer;const ID:string):Boolean;
+var Tray:TTrayIcon;
+begin
+  // Isolated menu only: no status item, update check, scheduler or production settings.
+  Tray:=TTrayIcon.NewInstance as TTrayIcon;Tray.FHttpServer:=Server;
+  try
+{$IFDEF MSWINDOWS}
+    Tray.FStickyMenu:=CreatePopupMenu;
+    Tray.RefreshStickyMenu;
+    Result:=(Length(Tray.FStickyMenuIDs)=1) and (Tray.FStickyMenuIDs[0]=ID) and
+      ((GetMenuState(Tray.FStickyMenu,0,MF_BYPOSITION) and MF_CHECKED)=0);
+    if Result then Tray.ExecuteMenuCommand(30000);
+{$ELSE}
+    Tray.FMenuHandler:=TMacMenuHandler.Create(Tray);
+    Tray.FStickyMenu:=TNSMenu.Wrap(TNSMenu.Alloc.initWithTitle(StrToNSStr('Haftnotizen')));
+    Tray.FStickyMenu.setAutoenablesItems(False);
+    TStickyMenuDelegateTarget.Wrap((Tray.FStickyMenu as ILocalObject).GetObjectID).setMenuDelegate(Tray.FMenuHandler.GetObjectID);
+    Tray.FMenuHandler.menuWillOpen(Tray.FStickyMenu);
+    Result:=(Tray.FStickyMenu.numberOfItems=3) and
+      (NSStrToStr(TNSString.Wrap(Tray.FStickyMenu.itemAtIndex(0).representedObject))=ID) and
+      (Tray.FStickyMenu.itemAtIndex(0).state=0);
+    if Result then Tray.FStickyMenu.performActionForItemAtIndex(0);
+{$ENDIF}
+  finally
+{$IFDEF MSWINDOWS}if Tray.FStickyMenu<>0 then DestroyMenu(Tray.FStickyMenu);
+{$ELSE}if Tray.FStickyMenu<>nil then begin TStickyMenuDelegateTarget.Wrap((Tray.FStickyMenu as ILocalObject).GetObjectID).setMenuDelegate(nil);Tray.FStickyMenu.release;end;Tray.FMenuHandler.Free;{$ENDIF}
+    Tray.FreeInstance;
+  end;
+end;
+{$ENDIF}
 
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
 procedure TTrayIcon.RefreshAppearance;
@@ -299,6 +394,7 @@ const
   DAILY_UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
   MENU_STATUS = 1000;
+
   MENU_SHOW_STATUS = 1001;
   MENU_CHECK_UPDATES = 1002;
   MENU_OPEN_DATA = 1003;
@@ -497,6 +593,7 @@ begin
   AppendMenu(FPopupMenu, MF_STRING or MF_GRAYED, MENU_STATUS, PChar(StatusText));
   AppendMenu(FPopupMenu, MF_STRING, MENU_SHOW_STATUS,
     PChar('MailNotes Agent v' + TAppInfo.Version));
+  FStickyMenu:=CreatePopupMenu;AppendMenu(FPopupMenu,MF_POPUP,NativeUInt(FStickyMenu),'Haftnotizen');
   AppendMenu(FPopupMenu, MF_STRING, MENU_CHECK_UPDATES, 'Nach Updates suchen...');
   AppendMenu(FPopupMenu, MF_SEPARATOR, 0, nil);
   AppendMenu(FPopupMenu, MF_STRING, MENU_OPEN_DATA, 'Datenordner ' + WideChar($00F6) + 'ffnen');
@@ -646,6 +743,7 @@ procedure TTrayIcon.ShowTrayMenu;
 var
   CursorPosition: TPoint;
 begin
+  RefreshStickyMenu;
   GetCursorPos(CursorPosition);
   SetForegroundWindow(FWindowHandle);
 
@@ -665,7 +763,12 @@ end;
 
 procedure TTrayIcon.ExecuteMenuCommand(const CommandID: NativeUInt);
 begin
+  if (CommandID>=30000) and (CommandID<30000+NativeUInt(Length(FStickyMenuIDs))) then begin
+    try FHttpServer.OpenStickyNote(FStickyMenuIDs[CommandID-30000]);except on E:Exception do TMNDiagnostics.Error('StickyMenu',E.Message);end;Exit;
+  end;
   case CommandID of
+    MENU_STICKY_NOTES:
+      FHttpServer.OpenStickyManager;
     MENU_SHOW_STATUS:
       ShowStatusDialog;
 
@@ -1487,6 +1590,19 @@ begin
   if FOwner <> nil then FOwner.RefreshAppearance;
 end;
 
+procedure TMacMenuHandler.menuWillOpen(menu:NSMenu);
+begin if FOwner<>nil then FOwner.RefreshStickyMenu;end;
+procedure TMacMenuHandler.showStickyNote(sender:Pointer);
+var Item:NSMenuItem;ID:string;
+begin
+  if (FOwner=nil) or (FOwner.FHttpServer=nil) or (sender=nil) then Exit;
+  try Item:=TNSMenuItem.Wrap(sender);if Item.representedObject=nil then Exit;
+    ID:=NSStrToStr(TNSString.Wrap(Item.representedObject));FOwner.FHttpServer.OpenStickyNote(ID);
+  except on E:Exception do FOwner.ShowMacMessage('Haftnotiz kann nicht geoeffnet werden',E.Message);end;
+end;
+procedure TMacMenuHandler.showStickyNotes;
+begin if (FOwner<>nil) and (FOwner.FHttpServer<>nil) then FOwner.FHttpServer.OpenStickyManager;end;
+
 procedure TMacMenuHandler.showAgentInfo;
 begin
   if FOwner <> nil then
@@ -1756,6 +1872,12 @@ begin
   FPopupMenu.addItem(MenuItem);
   MenuItem.release;
 
+
+  FStickyMenu:=TNSMenu.Wrap(TNSMenu.Alloc.initWithTitle(StrToNSStr('Haftnotizen')));
+  FStickyMenu.setAutoenablesItems(False);TStickyMenuDelegateTarget.Wrap((FStickyMenu as ILocalObject).GetObjectID).setMenuDelegate(FMenuHandler.GetObjectID);
+  TStickyMenuDelegateTarget.Wrap((FPopupMenu as ILocalObject).GetObjectID).setMenuDelegate(FMenuHandler.GetObjectID);
+  MenuItem:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr('Haftnotizen'),nil,StrToNSStr('')));
+  MenuItem.setSubmenu(FStickyMenu);FPopupMenu.addItem(MenuItem);MenuItem.release;FStickyMenu.release;
 
   FPopupMenu.addItem(TNSMenuItem.Wrap(TNSMenuItem.OCClass.separatorItem));
 

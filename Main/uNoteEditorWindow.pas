@@ -20,8 +20,21 @@ type
     function Drop(const dataObj:IDataObject;grfKeyState:Longint;pt:TPoint;var dwEffect:Longint):HResult;stdcall;
   end;
 {$ELSEIF Defined(MACOS)}
+  IMailNotesDragWindow=interface(NSWindow)
+    ['{FC3318C3-12C0-4056-869C-BED80D333FBC}']
+    procedure performWindowDragWithEvent(event:NSEvent);cdecl;
+  end;
+  TMailNotesDragWindow=class(TOCGenericImport<NSWindowClass,IMailNotesDragWindow>) end;
+  IMailNotesEventMonitor=interface(NSObject)
+    ['{F064BF0B-D7DC-43D7-9DD2-C8AADBB83C66}']
+    [MethodName('addLocalMonitorForEventsMatchingMask:handler:')]
+    function addLocalMonitorForEventsMatchingMask(mask:UInt64;handler:Pointer):Pointer;cdecl;
+  end;
+  TMailNotesEvents=class(TOCGenericImport<NSObjectClass,IMailNotesEventMonitor>) end;
   IMailNotesEditorWebView=interface(WKWebView)
     ['{B2D21919-A56C-4D21-9216-EF0DA19C16B0}']
+    function performKeyEquivalent(event:NSEvent):Boolean;cdecl;
+    procedure dragEditor;cdecl;
     procedure showEditor;cdecl;
     procedure closeEditor;cdecl;
     function draggingEntered(sender:Pointer):NSUInteger;cdecl;
@@ -30,15 +43,19 @@ type
     function performDragOperation(sender:Pointer):Boolean;cdecl;
   end;
   TMacNoteEditor=class(TOCLocal,NSWindowDelegate,WKNavigationDelegate)
-  private FOwner:TNoteEditorWindow;FWindow:NSWindow;FWeb:WKWebView;FPreviewFile:string;
+  private FOwner:TNoteEditorWindow;FWindow:NSWindow;FBorderlessEnabled:Boolean;FLastMouseDown:NSEvent;FEventMonitor:Pointer;FHiddenTitlebar:NSView;{$IF Defined(MAILNOTES_STICKY_TEST)}FTestingMouse:Boolean;{$ENDIF}FWeb:WKWebView;FPreviewFile:string;FShown:Boolean;
+    function CaptureMouseDown(event:NSEvent):NSEvent;
     procedure SnapshotTaken(Image:Pointer;Error:NSError);
   protected function GetObjectiveCClass:PTypeInfo;override;
   public
     constructor Create(Owner:TNoteEditorWindow);
     destructor Destroy;override;
     procedure QueueShow;
+    procedure QueueDrag;
     procedure QueueClose;
     procedure CapturePreview(const FileName:string);
+    function performKeyEquivalent(event:NSEvent):Boolean;cdecl;
+    procedure dragEditor;cdecl;
     procedure showEditor;cdecl;
     procedure closeEditor;cdecl;
     function draggingEntered(sender:Pointer):NSUInteger;cdecl;
@@ -70,11 +87,13 @@ type
   TNoteEditorWindow=class
   private
     FSession:TNoteEditorSession;
+    FDesktopNote,FBorderless,FCollapsed,FApplyBounds:Boolean;
 {$IF Defined(MSWINDOWS)}
     FHandle:HWND;FForm:TForm;FWeb:TEdgeBrowser;FLoadedURL:string;
     FDrop:IDropTarget;FDropWindows:TList<HWND>;
     procedure MessageHandler(var Message:TMessage);
     procedure ShowEditor;
+    procedure BoundsChanged(Sender:TObject);
     procedure CloseEditor;
     procedure CloseQuery(Sender:TObject;var CanClose:Boolean);
     procedure WebCreated(Sender:TCustomEdgeBrowser;AResult:HResult);
@@ -90,22 +109,45 @@ type
     constructor Create;
     destructor Destroy;override;
     property Session:TNoteEditorSession read FSession;
+    procedure ConfigureDesktop(X,Y,Width,Height:Integer;Topmost:Boolean;Borderless:Boolean=True;Collapsed:Boolean=False);
+    procedure StartDrag;
     procedure Show;
     procedure Close;
     procedure CapturePreview(const FileName:string);
+    {$IF Defined(MAILNOTES_STICKY_TEST)}function TestWindowFrame:Boolean;{$ENDIF}
     function AcceptFiles(const Paths:TArray<string>):Boolean;
     function AllowNavigation(const URL:string):Boolean;
     procedure OpenExternal(const URL:string);
   end;
 implementation
-uses System.IOUtils, System.Net.URLClient, System.SyncObjs, uAppPaths,
+uses System.Math, System.IOUtils, System.Net.URLClient, System.SyncObjs, uAppPaths, uDiagnostics,
 {$IF Defined(MSWINDOWS)}
   Winapi.ShellAPI, Winapi.EdgeUtils, System.Hash,
 {$ELSEIF Defined(MACOS)}
-  Macapi.Helpers, Macapi.ObjCRuntime, Macapi.CoreGraphics,
+  Macapi.Helpers, Macapi.ObjCRuntime, Macapi.CoreGraphics, Posix.Dlfcn,
 {$ENDIF}
   System.StrUtils;
 {$IF Defined(MSWINDOWS)}
+type TStickyHostForm=class(TForm)
+  public EditorOwner:TNoteEditorWindow;
+  protected procedure WndProc(var M:TMessage);override;
+end;
+procedure TStickyHostForm.WndProc(var M:TMessage);
+var P:TPoint;R:TRect;LeftEdge,RightEdge,TopEdge,BottomEdge:Boolean;
+begin
+  if (EditorOwner<>nil) and EditorOwner.FBorderless then begin
+    if (M.Msg=WM_NCCALCSIZE) then begin M.Result:=0;Exit;end;
+    if M.Msg=WM_NCHITTEST then begin
+      P:=Point(SmallInt(LOWORD(M.LParam)),SmallInt(HIWORD(M.LParam)));GetWindowRect(Handle,R);
+      LeftEdge:=P.X<R.Left+6;RightEdge:=P.X>=R.Right-6;TopEdge:=P.Y<R.Top+6;BottomEdge:=P.Y>=R.Bottom-6;
+      if EditorOwner.FCollapsed then begin TopEdge:=False;BottomEdge:=False;end;
+      if TopEdge and LeftEdge then M.Result:=HTTOPLEFT else if TopEdge and RightEdge then M.Result:=HTTOPRIGHT
+      else if BottomEdge and LeftEdge then M.Result:=HTBOTTOMLEFT else if BottomEdge and RightEdge then M.Result:=HTBOTTOMRIGHT
+      else if TopEdge then M.Result:=HTTOP else if BottomEdge then M.Result:=HTBOTTOM else if LeftEdge then M.Result:=HTLEFT else if RightEdge then M.Result:=HTRIGHT
+      else M.Result:=HTCLIENT;Exit;
+    end;
+  end;
+  inherited;if (EditorOwner<>nil) and ((M.Msg=WM_MOVE) or (M.Msg=WM_SIZE)) then EditorOwner.BoundsChanged(Self);end;
 const SHOW_EDITOR=WM_USER+181;CLOSE_EDITOR=WM_USER+182;
 {$ENDIF}
 constructor TNoteEditorWindow.Create;
@@ -127,11 +169,18 @@ begin
 {$IF Defined(MSWINDOWS)}
   if FHandle<>0 then DeallocateHWnd(FHandle);
   if FDropWindows<>nil then for var H in FDropWindows do if IsWindow(H) then RevokeDragDrop(H);
+  if FForm<>nil then TStickyHostForm(FForm).EditorOwner:=nil;
   FForm.Free;FDrop:=nil;if FDropWindows<>nil then begin FDropWindows.Free;OleUninitialize;end;
 {$ELSEIF Defined(MACOS)}
   FMac.Free;
 {$ENDIF}
   FSession.Free;inherited;
+end;
+procedure TNoteEditorWindow.ConfigureDesktop(X,Y,Width,Height:Integer;Topmost,Borderless,Collapsed:Boolean);
+begin FDesktopNote:=True;FBorderless:=Borderless;FCollapsed:=Collapsed;FApplyBounds:=True;FSession.SetWindowState(X,Y,Width,Height,Topmost);end;
+procedure TNoteEditorWindow.StartDrag;
+begin
+{$IFDEF MSWINDOWS}if FBorderless then PostMessage(FHandle,WM_USER+183,0,0);{$ELSEIF Defined(MACOS)}if FBorderless and (FMac<>nil) then FMac.QueueDrag;{$ENDIF}
 end;
 procedure TNoteEditorWindow.Show;
 begin
@@ -148,8 +197,36 @@ begin
 {$IF Defined(MSWINDOWS)}if FWeb<>nil then FWeb.CapturePreview(FileName);
 {$ELSEIF Defined(MACOS)}if FMac<>nil then FMac.CapturePreview(FileName);{$ENDIF}
 end;
+{$IF Defined(MAILNOTES_STICKY_TEST)}
+function TNoteEditorWindow.TestWindowFrame:Boolean;
+{$IFDEF MSWINDOWS}var R:TRect;{$ELSE}var App:NSApplication;E:NSEvent;Deadline:UInt64;{$ENDIF}
+begin
+{$IFDEF MSWINDOWS}
+  Result:=False;if (FForm=nil) or not FBorderless then Exit;GetWindowRect(FForm.Handle,R);
+  Result:=((GetWindowLongPtr(FForm.Handle,GWL_STYLE) and WS_CAPTION)=0) and
+    (SendMessage(FForm.Handle,WM_NCHITTEST,0,MakeLParam(R.Right-2,R.Bottom-2))=HTBOTTOMRIGHT);
+{$ELSE}
+  Result:=(FMac<>nil) and FMac.FBorderlessEnabled and ((FMac.FWindow.styleMask and (1 shl 15))<>0) and (FMac.FWindow.titleVisibility=1) and (FMac.FHiddenTitlebar<>nil) and FMac.FHiddenTitlebar.isHidden
+    and ((FMac.FWindow.styleMask and NSResizableWindowMask)<>0) and FMac.FWindow.canBecomeKeyWindow;
+  if not Result or (FMac.FEventMonitor=nil) then Exit(False);
+  App:=TNSApplication.Wrap(TNSApplication.OCClass.sharedApplication);FMac.FTestingMouse:=True;
+  E:=TNSEvent.Wrap(TNSEvent.OCClass.mouseEventWithType(NSLeftMouseDown,MakeNSRect(100,200,0,0).origin,0,TThread.GetTickCount64/1000,FMac.FWindow.windowNumber,nil,1,1,1));App.postEvent(E,False);
+  E:=TNSEvent.Wrap(TNSEvent.OCClass.mouseEventWithType(NSLeftMouseUp,MakeNSRect(100,200,0,0).origin,0,TThread.GetTickCount64/1000,FMac.FWindow.windowNumber,nil,2,1,0));App.postEvent(E,False);
+  Deadline:=TThread.GetTickCount64+800;
+  repeat
+    E:=App.nextEventMatchingMask(NSAnyEventMask,TNSDate.Wrap(TNSDate.OCClass.dateWithTimeIntervalSinceNow(0.02)),NSDefaultRunLoopMode,True);
+    if E<>nil then App.sendEvent(E);CheckSynchronize(0);
+  until TThread.GetTickCount64>=Deadline;
+  FMac.FTestingMouse:=False;Result:=FMac.FLastMouseDown<>nil;
+  E:=TNSEvent.Wrap(TNSEvent.OCClass.keyEventWithType(NSKeyDown,MakeNSRect(0,0,0,0).origin,NSCommandKeyMask,TThread.GetTickCount64/1000,FMac.FWindow.windowNumber,nil,StrToNSStr('a'),StrToNSStr('a'),False,0));
+  Result:=Result and FMac.performKeyEquivalent(E);
+
+
+{$ENDIF}
+end;
+{$ENDIF}
 function TNoteEditorWindow.AcceptFiles(const Paths:TArray<string>):Boolean;
-begin Result:=FSession.AcceptFiles(Paths);end;
+begin Result:=not FDesktopNote and FSession.AcceptFiles(Paths);end;
 function TNoteEditorWindow.AllowNavigation(const URL:string):Boolean;
 begin Result:=(URL='about:blank') or SameText(URL.Split(['#'])[0],FSession.Snapshot.URL);end;
 procedure TNoteEditorWindow.OpenExternal(const URL:string);
@@ -172,7 +249,7 @@ end;
 constructor TEditorFileDrop.Create(Owner:TNoteEditorWindow);
 begin inherited Create;FOwner:=Owner;end;
 function TEditorFileDrop.DragEnter(const dataObj:IDataObject;grfKeyState:Longint;pt:TPoint;var dwEffect:Longint):HResult;
-begin FCanDrop:=Length(DropPaths(dataObj))>0;if FCanDrop then dwEffect:=DROPEFFECT_LINK else dwEffect:=DROPEFFECT_NONE;Result:=S_OK;end;
+begin FCanDrop:=not FOwner.FDesktopNote and (Length(DropPaths(dataObj))>0);if FCanDrop then dwEffect:=DROPEFFECT_LINK else dwEffect:=DROPEFFECT_NONE;Result:=S_OK;end;
 function TEditorFileDrop.DragOver(grfKeyState:Longint;pt:TPoint;var dwEffect:Longint):HResult;
 begin if FCanDrop then dwEffect:=DROPEFFECT_LINK else dwEffect:=DROPEFFECT_NONE;Result:=S_OK;end;
 function TEditorFileDrop.DragLeave:HResult;
@@ -180,9 +257,11 @@ begin FCanDrop:=False;Result:=S_OK;end;
 function TEditorFileDrop.Drop(const dataObj:IDataObject;grfKeyState:Longint;pt:TPoint;var dwEffect:Longint):HResult;
 begin if FOwner.AcceptFiles(DropPaths(dataObj)) then dwEffect:=DROPEFFECT_LINK else dwEffect:=DROPEFFECT_NONE;Result:=S_OK;end;
 procedure TNoteEditorWindow.MessageHandler(var Message:TMessage);
+var P:TPoint;
 begin
   try
-    if Message.Msg=SHOW_EDITOR then ShowEditor else if Message.Msg=CLOSE_EDITOR then CloseEditor else begin Message.Result:=DefWindowProc(FHandle,Message.Msg,Message.WParam,Message.LParam);Exit;end;
+    if Message.Msg=SHOW_EDITOR then ShowEditor else if Message.Msg=CLOSE_EDITOR then CloseEditor
+    else if Message.Msg=WM_USER+183 then begin if (FForm<>nil) and FBorderless then begin GetCursorPos(P);ReleaseCapture;SendMessage(FForm.Handle,WM_NCLBUTTONDOWN,HTCAPTION,MakeLParam(P.X,P.Y));end;end else begin Message.Result:=DefWindowProc(FHandle,Message.Msg,Message.WParam,Message.LParam);Exit;end;
     Message.Result:=0;
   except on E:Exception do FSession.Fail(E.Message);end;
 end;
@@ -201,15 +280,27 @@ var S:TEditorSnapshot;
 begin
   S:=FSession.Snapshot;
   if FForm=nil then begin
-    EnsureRuntime;FForm:=TForm.CreateNew(nil);FForm.Icon.LoadFromResourceName(HInstance,'MN_BASE_COLOR');FForm.Caption:='MailNotes';FForm.Width:=1000;FForm.Height:=760;
-    FForm.Constraints.MinWidth:=620;FForm.Constraints.MinHeight:=480;FForm.Position:=poScreenCenter;FForm.OnCloseQuery:=CloseQuery;
+    EnsureRuntime;FForm:=TStickyHostForm.CreateNew(nil);TStickyHostForm(FForm).EditorOwner:=Self;FForm.Icon.LoadFromResourceName(HInstance,'MN_BASE_COLOR');FForm.Caption:='MailNotes';if FBorderless then FForm.BorderStyle:=bsNone;FForm.Width:=1000;FForm.Height:=760;
+    if FDesktopNote then begin FForm.Constraints.MinWidth:=300;FForm.Constraints.MinHeight:=240;end else begin FForm.Constraints.MinWidth:=620;FForm.Constraints.MinHeight:=480;end;if FDesktopNote then FForm.Position:=poDesigned else FForm.Position:=poScreenCenter;FForm.OnCloseQuery:=CloseQuery;FForm.OnResize:=BoundsChanged;
+    if FBorderless then begin SetWindowLongPtr(FForm.Handle,GWL_STYLE,GetWindowLongPtr(FForm.Handle,GWL_STYLE) or WS_THICKFRAME);SetWindowPos(FForm.Handle,0,0,0,0,0,SWP_NOMOVE or SWP_NOSIZE or SWP_NOZORDER or SWP_FRAMECHANGED);end;
     FWeb:=TEdgeBrowser.Create(FForm);FWeb.Parent:=FForm;FWeb.Align:=alClient;
     FWeb.UserDataFolder:=TPath.Combine(ExtractFilePath(TAppPaths.ConfigFile),'EditorWebView');
     FWeb.OnCreateWebViewCompleted:=WebCreated;FWeb.OnNavigationCompleted:=Navigated;FWeb.OnNavigationStarting:=Navigating;FWeb.OnNewWindowRequested:=NewWindow;
   end;
+  if FDesktopNote then begin if FCollapsed then begin FForm.Constraints.MinHeight:=32;FForm.Constraints.MaxHeight:=S.WindowHeight;end else begin FForm.Constraints.MaxHeight:=0;FForm.Constraints.MinHeight:=240;end;end;
+  if FDesktopNote and (S.WindowWidth>0) and ((FLoadedURL='') or FApplyBounds) then begin
+    var R:=Screen.DesktopRect;var X:=S.WindowX;var Y:=S.WindowY;
+    if (X+S.WindowWidth<R.Left+40) or (X>R.Right-40) then X:=R.Left+80;
+    if (Y+S.WindowHeight<R.Top+8) or (Y>R.Bottom-40) then Y:=R.Top+80;
+    FForm.SetBounds(X,Y,S.WindowWidth,S.WindowHeight);FApplyBounds:=False;
+  end;
+  if FDesktopNote then begin if S.Topmost then SetWindowPos(FForm.Handle,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE) else SetWindowPos(FForm.Handle,HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE);end;
   FForm.Caption:='MailNotes - '+S.Subject;FForm.Show;FForm.BringToFront;SetForegroundWindow(FForm.Handle);
   if FLoadedURL<>S.URL then begin FLoadedURL:=S.URL;FWeb.Navigate(S.URL);end;
 end;
+procedure TNoteEditorWindow.BoundsChanged(Sender:TObject);
+var S:TEditorSnapshot;
+begin if FDesktopNote and (FForm<>nil) then begin S:=FSession.Snapshot;FSession.SetWindowState(FForm.Left,FForm.Top,FForm.Width,FForm.Height,S.Topmost);end;end;
 procedure TNoteEditorWindow.CloseQuery(Sender:TObject;var CanClose:Boolean);
 begin CanClose:=False;if FSession.Snapshot.State='error' then begin FSession.Close(FSession.Snapshot.Token);CloseEditor;end else FSession.RequestClose;end;
 procedure TNoteEditorWindow.CloseEditor;
@@ -263,24 +354,113 @@ begin
   L:=TList<string>.Create;
   try for var I:=0 to URLs.count-1 do begin URL:=TNSURL.Wrap(URLs.objectAtIndex(I));if URL.isFileURL then L.Add(NSStrToStr(URL.path));end;Result:=L.ToArray;finally L.Free;end;
 end;
+type
+  PStickyMonitorDescriptor=^TStickyMonitorDescriptor;
+  TStickyMonitorDescriptor=record Reserved,Size:NativeUInt;Signature:PAnsiChar;end;
+  PStickyMonitorBlock=^TStickyMonitorBlock;
+  TStickyMonitorBlock=record Isa:Pointer;Flags,Reserved:Integer;Invoke:Pointer;Descriptor:PStickyMonitorDescriptor;Owner:Pointer;end;
+var GStickyMonitorDescriptor:TStickyMonitorDescriptor;
+function StickyMonitorInvoke(Block:PStickyMonitorBlock;Event:Pointer):Pointer;cdecl;
+var Owner:TMacNoteEditor;
+begin
+  Result:=Event;
+  try
+    Owner:=TMacNoteEditor(Block.Owner);
+    if (Owner<>nil) and (Event<>nil) then begin
+      Owner.CaptureMouseDown(TNSEvent.Wrap(Event));
+{$IF Defined(MAILNOTES_STICKY_TEST)}if Owner.FTestingMouse then Result:=nil;{$ENDIF}
+    end;
+  except on E:Exception do TMNDiagnostics.Error('StickyWindow',E.ClassName+': '+E.Message);end;
+end;
+const MNFullSizeContentViewMask=1 shl 15;
+procedure MakeStickyWindow(Owner:TMacNoteEditor);
+var Button:NSButton;View,Parent:NSView;Block:TStickyMonitorBlock;Mask:UInt64;
+  function ParentView(V:NSView):NSView;
+  begin Result:=nil;if (V<>nil) and (V.superview<>nil) then Result:=TNSView.Wrap(V.superview);end;
+  function ContainsWeb(Candidate:NSView):Boolean;
+  var P:NSView;
+  begin
+    Result:=False;P:=Owner.FWeb;
+    while P<>nil do begin
+      if (P as ILocalObject).GetObjectID=(Candidate as ILocalObject).GetObjectID then Exit(True);
+      P:=ParentView(P);
+    end;
+  end;
+begin
+  Owner.FWindow.setStyleMask(Owner.FWindow.styleMask or MNFullSizeContentViewMask);
+  Owner.FWindow.setTitleVisibility(1);Owner.FWindow.setTitlebarAppearsTransparent(True);
+  Button:=Owner.FWindow.standardWindowButton(NSWindowCloseButton);
+  if Button<>nil then begin
+    View:=nil;if Button.superview<>nil then View:=TNSView.Wrap(Button.superview);
+    while View<>nil do begin
+      Parent:=ParentView(View);if (Parent=nil) or ContainsWeb(Parent) then Break;
+      View:=Parent;
+    end;
+    if (View=nil) or ContainsWeb(View) then
+      raise Exception.Create('Die native Titelleiste konnte nicht ausgeblendet werden.');
+    View.setHidden(True);View.retain;Owner.FHiddenTitlebar:=View;
+  end;
+  // An explicit Blocks-ABI literal avoids Delphi marshalling a returning block.
+  // AppKit copies the stack block; only the raw owner pointer is captured, and
+  // the monitor is removed synchronously before that owner is destroyed.
+  GStickyMonitorDescriptor.Reserved:=0;GStickyMonitorDescriptor.Size:=SizeOf(Block);GStickyMonitorDescriptor.Signature:='@16@?0@8';
+  FillChar(Block,SizeOf(Block),0);Block.Isa:=dlsym(RTLD_DEFAULT,'_NSConcreteStackBlock');
+  if Block.Isa=nil then raise Exception.Create('Der native Mausmonitor ist nicht verfuegbar.');
+  Block.Flags:=1 shl 30;Block.Invoke:=@StickyMonitorInvoke;Block.Descriptor:=@GStickyMonitorDescriptor;Block.Owner:=Owner;
+  Mask:=NSLeftMouseDownMask;
+{$IF Defined(MAILNOTES_STICKY_TEST)}Mask:=Mask or NSLeftMouseUpMask;{$ENDIF}
+  Owner.FEventMonitor:=TMailNotesEvents.Wrap((TNSEvent.OCClass as ILocalObject).GetObjectID).addLocalMonitorForEventsMatchingMask(Mask,@Block);
+  if Owner.FEventMonitor=nil then raise Exception.Create('Der native Mausmonitor konnte nicht angemeldet werden.');
+  Owner.FBorderlessEnabled:=True;
+end;
+function TMacNoteEditor.CaptureMouseDown(event:NSEvent):NSEvent;
+var E:NSEvent;
+begin
+  Result:=event;if event=nil then Exit;E:=event;
+  if (E.&type=NSLeftMouseDown) and (E.windowNumber=FWindow.windowNumber) then begin
+    if FLastMouseDown<>nil then FLastMouseDown.release;
+    FLastMouseDown:=E;FLastMouseDown.retain;
+  end;
+end;
 function TMacNoteEditor.GetObjectiveCClass:PTypeInfo;
 begin Result:=TypeInfo(IMailNotesEditorWebView);end;
 constructor TMacNoteEditor.Create(Owner:TNoteEditorWindow);
 var Config:WKWebViewConfiguration;Types:NSArray;IDs:array[0..0]of Pointer;Frame:CGRect;
 begin
   FOwner:=Owner;inherited Create;Config:=TWKWebViewConfiguration.Create;
-  Frame:=CGRectMake(0,0,960,720);UpdateObjectID(WKWebView(Super).initWithFrame(Frame,Config));Config.release;
+  Frame:=CGRectMake(0,0,420,448);UpdateObjectID(WKWebView(Super).initWithFrame(Frame,Config));Config.release;
   FWeb:=TWKWebView.Wrap(GetObjectID);FWeb.setNavigationDelegate(GetObjectID);
   FWeb.setAutoresizingMask(NSViewWidthSizable or NSViewHeightSizable);
-  FWindow:=TNSWindow.Wrap(TNSWindow.Alloc.initWithContentRect(MakeNSRect(0,0,960,720),NSTitledWindowMask or NSClosableWindowMask or NSMiniaturizableWindowMask or NSResizableWindowMask,NSBackingStoreBuffered,False));
-  FWindow.setReleasedWhenClosed(False);FWindow.setDelegate(Self);FWindow.setContentView(FWeb);FWindow.setMinSize(MakeNSRect(0,0,620,480).size);
+  FWindow:=TNSWindow.Wrap(TNSWindow.Alloc.initWithContentRect(MakeNSRect(0,0,420,448),NSTitledWindowMask or NSClosableWindowMask or NSMiniaturizableWindowMask or NSResizableWindowMask,NSBackingStoreBuffered,False));
+  FWindow.setTabbingMode(NSWindowTabbingModeDisallowed);FWindow.setReleasedWhenClosed(False);FWindow.setDelegate(Self);FWindow.setContentView(FWeb);FWindow.setMinSize(MakeNSRect(0,0,300,240).size);
   IDs[0]:=(StrToNSStr('public.file-url') as ILocalObject).GetObjectID;
   Types:=TNSArray.Wrap(TNSArray.OCClass.arrayWithObjects(@IDs[0],1));FWeb.registerForDraggedTypes(Types);
 end;
 destructor TMacNoteEditor.Destroy;
-begin if FWeb<>nil then begin FWeb.setNavigationDelegate(nil);FWeb.unregisterDraggedTypes;end;if FWindow<>nil then begin FWindow.setDelegate(nil);FWindow.orderOut(nil);FWindow.release;end;inherited;end;
+begin if FEventMonitor<>nil then begin TNSEvent.OCClass.removeMonitor(FEventMonitor);FEventMonitor:=nil;end;if FWeb<>nil then begin FWeb.setNavigationDelegate(nil);FWeb.unregisterDraggedTypes;end;if FWindow<>nil then begin FWindow.setDelegate(nil);FWindow.orderOut(nil);if FLastMouseDown<>nil then begin FLastMouseDown.release;FLastMouseDown:=nil;end;FWindow.release;end;if FHiddenTitlebar<>nil then FHiddenTitlebar.release;inherited;end;
 procedure TMacNoteEditor.QueueShow;
 begin FWeb.performSelectorOnMainThread(sel_getUid('showEditor'),nil,False);end;
+function TMacNoteEditor.performKeyEquivalent(event:NSEvent):Boolean;
+var Flags:NSUInteger;
+begin
+  if event<>nil then begin
+    Flags:=event.modifierFlags;
+    if (event.&type=NSKeyDown) and ((Flags and (NSCommandKeyMask or NSControlKeyMask or NSAlternateKeyMask or NSShiftKeyMask))=NSCommandKeyMask)
+      and SameText(NSStrToStr(event.charactersIgnoringModifiers),'a') then begin
+      FWeb.evaluateJavaScript(StrToNSStr('document.dispatchEvent(new Event("mailnotes-select-all"));'),nil);Exit(True);
+    end;
+  end;
+  Result:=WKWebView(Super).performKeyEquivalent(event);
+end;
+procedure TMacNoteEditor.QueueDrag;
+begin FWeb.performSelectorOnMainThread(sel_getUid('dragEditor'),nil,False);end;
+procedure TMacNoteEditor.dragEditor;
+begin
+  // Use the real mouse-down event captured before WebKit dispatches to JavaScript.
+  // A delayed request after mouse-up must never start a stuck drag operation.
+  if FBorderlessEnabled and (FLastMouseDown<>nil) and ((TNSEvent.OCClass.pressedMouseButtons and 1)<>0) then
+    TMailNotesDragWindow.Wrap((FWindow as ILocalObject).GetObjectID).performWindowDragWithEvent(FLastMouseDown);
+end;
 procedure TMacNoteEditor.QueueClose;
 begin FWeb.performSelectorOnMainThread(sel_getUid('closeEditor'),nil,False);end;
 procedure TMacNoteEditor.CapturePreview(const FileName:string);
@@ -295,14 +475,34 @@ end;
 procedure TMacNoteEditor.showEditor;
 var S:TEditorSnapshot;
 begin
-  S:=FOwner.Session.Snapshot;FWindow.setTitle(StrToNSStr('MailNotes - '+S.Subject));
+  S:=FOwner.Session.Snapshot;
+  if FOwner.FBorderless and not FBorderlessEnabled then begin
+    try MakeStickyWindow(Self);except on E:Exception do begin FOwner.Session.Fail(E.ClassName+': '+E.Message);raise;end;end;
+  end;
+  if not FOwner.FDesktopNote and not FShown then begin FWindow.setMinSize(MakeNSRect(0,0,620,480).size);FWindow.setFrame(MakeNSRect(0,0,960,752),True);end;
+  FShown:=False;FWindow.setTitle(StrToNSStr('MailNotes - '+S.Subject));
   if (FWeb.URL=nil) or not SameText(NSStrToStr(FWeb.URL.absoluteString),S.URL) then FWeb.loadRequest(TNSURLRequest.Wrap(TNSURLRequest.OCClass.requestWithURL(TNSURL.Wrap(TNSURL.OCClass.URLWithString(StrToNSStr(S.URL))))));
-  FWindow.makeKeyAndOrderFront(nil);TNSApplication.Wrap(TNSApplication.OCClass.sharedApplication).activateIgnoringOtherApps(True);
+  if FOwner.FDesktopNote then begin
+    if FOwner.FCollapsed then begin FWindow.setMinSize(MakeNSRect(0,0,300,32).size);FWindow.setMaxSize(MakeNSRect(0,0,16000,S.WindowHeight).size);end
+    else begin FWindow.setMaxSize(MakeNSRect(0,0,16000,16000).size);FWindow.setMinSize(MakeNSRect(0,0,300,240).size);end;
+    if S.WindowWidth>0 then begin
+      var Visible:=False;var Screens:=TNSScreen.OCClass.screens;
+      for var I:=0 to Screens.count-1 do begin
+        var R:=TNSScreen.Wrap(Screens.objectAtIndex(I)).visibleFrame;
+        if (S.WindowX+S.WindowWidth>R.origin.x+40) and (S.WindowX<R.origin.x+R.size.width-40) and
+           (S.WindowY+S.WindowHeight>R.origin.y+8) and (S.WindowY<R.origin.y+R.size.height-40) then Visible:=True;
+      end;
+      if not Visible then begin var R:=TNSScreen.Wrap(TNSScreen.OCClass.mainScreen).visibleFrame;S.WindowX:=Round(R.origin.x+40);S.WindowY:=Round(R.origin.y+40);end;
+      FWindow.setFrame(MakeNSRect(S.WindowX,S.WindowY,S.WindowWidth,S.WindowHeight),True);
+    end;
+    if S.Topmost then FWindow.setLevel(NSFloatingWindowLevel) else FWindow.setLevel(NSNormalWindowLevel);
+  end;
+  FShown:=True;windowDidResize(nil);FWindow.makeKeyAndOrderFront(nil);TNSApplication.Wrap(TNSApplication.OCClass.sharedApplication).activateIgnoringOtherApps(True);
 end;
 procedure TMacNoteEditor.closeEditor;
 begin FWindow.orderOut(nil);FWeb.loadHTMLString(StrToNSStr(''),nil);end;
 function TMacNoteEditor.draggingEntered(sender:Pointer):NSUInteger;
-begin if Length(MacDropPaths(sender))>0 then Result:=NSDragOperationLink else Result:=NSDragOperationNone;end;
+begin if not FOwner.FDesktopNote and (Length(MacDropPaths(sender))>0) then Result:=NSDragOperationLink else Result:=NSDragOperationNone;end;
 function TMacNoteEditor.draggingUpdated(sender:Pointer):NSUInteger;
 begin Result:=draggingEntered(sender);end;
 function TMacNoteEditor.prepareForDragOperation(sender:Pointer):Boolean;
@@ -314,8 +514,11 @@ begin Result:=False;if FOwner.Session.Snapshot.State='error' then begin FOwner.S
 procedure TMacNoteEditor.windowWillClose(notification:NSNotification);begin end;
 procedure TMacNoteEditor.windowDidBecomeKey(notification:NSNotification);begin end;
 procedure TMacNoteEditor.windowDidResignKey(notification:NSNotification);begin end;
-procedure TMacNoteEditor.windowDidResize(notification:NSNotification);begin end;
-procedure TMacNoteEditor.windowDidMove(notification:NSNotification);begin end;
+procedure TMacNoteEditor.windowDidResize(notification:NSNotification);
+var R:NSRect;S:TEditorSnapshot;
+begin if FShown and FOwner.FDesktopNote then begin R:=FWindow.frame;S:=FOwner.Session.Snapshot;
+FOwner.Session.SetWindowState(Round(R.origin.x),Round(R.origin.y),Round(R.size.width),Round(R.size.height),S.Topmost);end;end;
+procedure TMacNoteEditor.windowDidMove(notification:NSNotification);begin windowDidResize(notification);end;
 procedure TMacNoteEditor.windowDidMiniaturize(notification:NSNotification);begin end;
 procedure TMacNoteEditor.windowDidDeminiaturize(notification:NSNotification);begin end;
 procedure TMacNoteEditor.windowDidEnterFullScreen(notification:NSNotification);begin end;
@@ -343,4 +546,5 @@ begin
   else TAuthInvoke(PNativeBlock(completionHandler).Invoke)(completionHandler,1,nil);
 end;
 {$ENDIF}
+
 end.

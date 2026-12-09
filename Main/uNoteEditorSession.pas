@@ -6,6 +6,8 @@ type
     Token, MailID, Subject, URL, State, Feedback: string;
     NoteID, FilesRevision, CloseRevision: Integer;
     Generation: Int64;
+    WindowX,WindowY,WindowWidth,WindowHeight:Integer;
+    Topmost:Boolean;
     Ready, CloseRequested, EditedBeforeOpen, MailLinkPending: Boolean;
   end;
   TNoteEditorSession = class
@@ -25,6 +27,8 @@ type
     procedure FilesSaved(const Token, Feedback: string; Changed: Boolean);
     procedure QueueMailLink(const Token, URL: string);
     function TakeMailLink(const Token: string): string;
+    procedure SetViewURL(const URL:string);
+    procedure SetWindowState(X,Y,Width,Height:Integer;Topmost:Boolean);
     procedure RequestClose;
     procedure AdvanceGeneration(const Token:string;Generation:Int64);
     procedure Close(const Token: string);
@@ -113,6 +117,10 @@ begin
     if Result<>'' then FData.Feedback:='Mail-Link an Outlook uebergeben.';
   finally TMonitor.Exit(FLock);end;
 end;
+procedure TNoteEditorSession.SetViewURL(const URL:string);
+begin TMonitor.Enter(FLock);try FData.URL:=URL;finally TMonitor.Exit(FLock);end;end;
+procedure TNoteEditorSession.SetWindowState(X,Y,Width,Height:Integer;Topmost:Boolean);
+begin TMonitor.Enter(FLock);try FData.WindowX:=X;FData.WindowY:=Y;FData.WindowWidth:=Width;FData.WindowHeight:=Height;FData.Topmost:=Topmost;finally TMonitor.Exit(FLock);end;end;
 procedure TNoteEditorSession.RequestClose;
 begin
   TMonitor.Enter(FLock);

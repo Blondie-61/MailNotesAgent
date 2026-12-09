@@ -2,8 +2,8 @@
   "version": 1,
   "files": [
     {
-      "path": "0860a12d3e206efcc508.css",
-      "sha256": "f0c147af3049c31012e2c26a0c2feba69622b89d8649f83e2411985cb10e1ad0"
+      "path": "98da9651671c818f81b3.css",
+      "sha256": "d610b885fe7eaafa090eca09b3580be83cae0363527b1207104f76d8cfbde2e8"
     },
     {
       "path": "assets/icon-128.png",
@@ -47,24 +47,32 @@
     },
     {
       "path": "editor.html",
-      "sha256": "f32e3104011e222687423485dc37fcb8cf910d613c94b5a7f27122e1cbe3061b"
+      "sha256": "7694d6d3be38d96e5c4077d2badc41fb3677b441ee015aac8bdbc82ad58ea3ef"
     },
     {
       "path": "manifest.xml",
-      "sha256": "a5f67522d0ae5f8c434d93e00b55095d4a87f808b0007cf37f1ba64dfa4e67ca"
+      "sha256": "d847f4d5ad2a9ede81b7d792b5d0dede83dd5dc945c0f67f845ede96666be343"
     },
     {
       "path": "polyfill.js",
       "sha256": "426fa4423e376d9b2f4ec00b5dca71b60af7d0639310dcf0b816a461218619c9"
     },
     {
+      "path": "sticky-manager.html",
+      "sha256": "9f5681a1aca627775ea4bb5fd416b48a3d9f5b6602687e92f028c82bddb2a9ff"
+    },
+    {
+      "path": "sticky-manager.js",
+      "sha256": "e202b315de4ad59defa06458bc3c4519007e7c7083e7fb285a83ca28a4039b2b"
+    },
+    {
       "path": "taskpane.html",
-      "sha256": "e852c569e2ab2302ac607299c5085b714fe963d9bf1a4ef89b762bd61e577de7"
+      "sha256": "a059f9e4274d8f4cedd0686c9f9fe3acb73f9ec84a3dc0fe04386899f6df693a"
     },
     {
       "path": "taskpane.js",
-      "sha256": "40b75eac542e2d39cc9c74f878b47dddb6fc240660bba5b8b3969eb567812ec5"
+      "sha256": "ddb6e2015b3ef017305bfe2e82347e24da9d13e527cb86f3ca9e4fd868db409b"
     }
   ],
-  "buildId": "07c526c964bd7c7477d0a71cfbff6f5d337b7521898a901085b32ca789393544"
+  "buildId": "e36657142b570d9387895e4c4325e1ce19e7b7d1b39a8229ac38ee806fe69ea4"
 }

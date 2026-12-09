@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Created with: Axialis IconVectors - www.axialis.com -->
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" xmlns:xlink="http://www.w3.org/1999/xlink" id="Layer_1" viewBox="0 0 24 24">
+  <path id="shapes-square-rounded" fill="#000000" fill-rule="evenodd" stroke="none" d="M12.83,6.1L18.58,6.1C19.53,6.1,20.3,7.13,20.3,8.41L20.3,16.09C20.3,17.37,19.53,18.4,18.58,18.4L12.83,18.4C11.87,18.4,11.1,17.37,11.1,16.09L11.1,8.41C11.1,7.13,11.87,6.1,12.83,6.1z"/>
+  <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-miterlimit="10" d="M19,20H5c-1.6569,0,-3,-1.3431,-3,-3V7c0,-1.6569,1.3431,-3,3,-3h14c1.6569,0,3,1.3431,3,3v10C22,18.6569,20.6569,20,19,20zM2.225,7.55l8.418,4.2628c0.853,0.4319,1.8608,0.4314,2.7133,-0.0014L21.8,7.525"/>
+  <path id="shapes-square-rounded" fill="#FFFFFF" fill-rule="evenodd" stroke="none" d="M13.08,6.6L18.32,6.6C19.2,6.6,19.9,7.56,19.9,8.76L19.9,15.94C19.9,17.14,19.2,18.1,18.32,18.1L13.08,18.1C12.2,18.1,11.5,17.14,11.5,15.94L11.5,8.76C11.5,7.56,12.2,6.6,13.08,6.6z"/>
+  <path fill="none" stroke="#000000" stroke-width="1" d="M12.8,9.9L18.2,9.9"/>
+  <path fill="none" stroke="#000000" stroke-width="1" d="M12.8,12L17.2,12"/>
+  <path fill="none" stroke="#000000" stroke-width="1" d="M12.9,13.7L19,13.7"/>
+  <path fill="none" stroke="#000000" stroke-width="1" d="M12.9,15.5L16.3,15.5"/>
+</svg>

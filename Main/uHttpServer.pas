@@ -26,7 +26,7 @@ uses
   OpenSSLAPI,
 {$ENDIF}
 
-  uDatabase, uNoteHistory, uNoteEditorWindow, uNoteEditorSession, uNoteLockSettings, uIconAppearance,
+  uDatabase, uStickyWindows, uStickyNotes, uNoteHistory, uNoteEditorWindow, uNoteEditorSession, uNoteLockSettings, uIconAppearance,
   uNote,
   uLinkBuffer,
   uRepairQueue,
@@ -50,6 +50,7 @@ type
     FLogLock: TObject;
     FFileWindow: TFileLinkWindow;
     FEditorWindow: TNoteEditorWindow;
+    FStickyWindows:TStickyWindows;
     FEditorGeneration: Int64;
     FFileLinkGeneration: Int64;
 
@@ -85,6 +86,7 @@ type
     procedure RequireEditorSession(const Token, MailID: string);
     function ExternallyEdited(const MailID, Token: string): Boolean;
     procedure RequireEditorWrite(ARequestInfo:TIdHTTPRequestInfo;const MailID,MessageID:string);
+    procedure HandleSticky(ARequestInfo:TIdHTTPRequestInfo;AResponseInfo:TIdHTTPResponseInfo);
     procedure HandleNoteLock(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleNote(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleNoteImage(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
@@ -125,9 +127,13 @@ type
 {$IF Defined(MAILNOTES_EDITOR_UI_TEST)}
     procedure CaptureEditorPreview(const FileName:string);
 {$ENDIF}
+    {$IF Defined(MAILNOTES_STICKY_TEST)}function StickySnapshotForTest(const ID:string):TEditorSnapshot;function StickyFrameForTest(const ID:string):Boolean;procedure CaptureStickyForTest(const ID,FileName:string);{$ENDIF}
     constructor Create(ADatabase: TDatabase);
     destructor Destroy; override;
 
+    procedure OpenStickyManager;
+    function StickyNotesList:TJSONArray;
+    procedure OpenStickyNote(const ID:string);
     procedure NotifyDueReminders(const Notify: TProc<Integer>);
     procedure Start;
     procedure Stop;
@@ -164,6 +170,14 @@ begin
   end;
 end;
 
+{$IF Defined(MAILNOTES_STICKY_TEST)}
+function THttpServer.StickyFrameForTest(const ID:string):Boolean;
+begin Result:=FStickyWindows.TestFrame(ID);end;
+procedure THttpServer.CaptureStickyForTest(const ID,FileName:string);
+begin FStickyWindows.TestCapture(ID,FileName);end;
+function THttpServer.StickySnapshotForTest(const ID:string):TEditorSnapshot;
+begin Result:=FStickyWindows.TestSnapshot(ID);end;
+{$ENDIF}
 constructor THttpServer.Create(ADatabase: TDatabase);
 begin
   inherited Create;
@@ -172,6 +186,8 @@ begin
   FLogLock := TObject.Create;
   FFileWindow := TFileLinkWindow.Create;
   FEditorWindow := TNoteEditorWindow.Create;
+  var Scheme:='http://';if TRuntimeConfig.UseHttps then Scheme:='https://';
+  FStickyWindows:=TStickyWindows.Create(TPath.Combine(TAppPaths.DataDirectory,'StickyNotes'),Scheme+'localhost:'+TRuntimeConfig.HttpPort.ToString+'/');
   FServer := TIdHTTPServer.Create(nil);
   FServer.OnException := HandleServerException;
   FServer.OnCommandGet := HandleCommandGet;
@@ -203,6 +219,7 @@ begin
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
     FSSLIOHandler.Free;
 {$ENDIF}
+    FStickyWindows.Free;
     FEditorWindow.Free;
     FFileWindow.Free;
     FLogLock.Free;
@@ -257,6 +274,7 @@ begin
 {$ENDIF}
   FServer.DefaultPort := TRuntimeConfig.HttpPort;
   FServer.Active := True;
+  FStickyWindows.Restore;
 end;
 
 procedure THttpServer.Stop;
@@ -354,6 +372,8 @@ begin
 
   if SameText(ARequestInfo.Document, '/appearance') then
   begin HandleAppearance(ARequestInfo, AResponseInfo);Exit;end;
+
+  if ARequestInfo.Document.StartsWith('/sticky/') then begin HandleSticky(ARequestInfo,AResponseInfo);Exit;end;
 
   if ARequestInfo.Document.StartsWith('/editor/') then
   begin HandleEditor(ARequestInfo, AResponseInfo);Exit;end;
@@ -484,6 +504,8 @@ begin
   Allowed :=
     SameText(RelativePath, 'taskpane.html') or
     SameText(RelativePath, 'editor.html') or
+    SameText(RelativePath, 'sticky-manager.html') or
+    SameText(RelativePath, 'sticky-manager.js') or
     SameText(RelativePath, 'taskpane.js') or
     SameText(RelativePath, 'commands.html') or
     SameText(RelativePath, 'commands.js') or
@@ -775,7 +797,7 @@ begin
     AResponseInfo,
     '{' +
     '"name":"MailNotesAgent",' +
-    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true,"noteVersions":true,"iconAppearance":true,"noteLock":true,"noteAutoLock":true,"nativeEditor":true},' +
+    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true,"noteVersions":true,"iconAppearance":true,"noteLock":true,"noteAutoLock":true,"nativeEditor":true,"stickyNotes":true,"stickyFileLinks":true,"stickyDirectCopy":true},' +
     '"debugEnabled":' + LowerCase(BoolToStr(TMNDiagnostics.DebugEnabled, True)) + ',' +
     '"version":"' + JsonEscape(TAppInfo.Version) + '",' +
     '"platform":"' + JsonEscape(TAppInfo.PlatformName) + '",' +
@@ -1062,6 +1084,139 @@ begin
     on E:ENoteImageConflict do SendJson(AResponseInfo,'{"error":"editor_session_changed"}',409);
     on E:Exception do SendJson(AResponseInfo,'{"error":"editor_unavailable","message":"'+JsonEscape(E.Message)+'"}',400);
   end;
+end;
+
+function THttpServer.StickyNotesList:TJSONArray;
+begin Result:=FStickyWindows.Store.List;end;
+procedure THttpServer.OpenStickyNote(const ID:string);
+begin FStickyWindows.Open(ID);end;
+procedure THttpServer.OpenStickyManager;
+begin FStickyWindows.Open('manager');end;
+procedure THttpServer.HandleSticky(ARequestInfo:TIdHTTPRequestInfo;AResponseInfo:TIdHTTPResponseInfo);
+var Origin,Scheme,ID,Token,Path,Body,Color:string;Doc,Payload,Response:TJSONObject;Value:TJSONValue;S:TEditorSnapshot;N:TNote;Images:TArray<TNoteImage>;Image:TNoteImage;FileLinks:TArray<TNoteFileLink>;
+  function P(const Key:string):string;
+  begin Result:=ARequestInfo.Params.Values[Key];end;
+  procedure NeedSession;
+  begin
+    S:=FStickyWindows.Snapshot(ID,Token);
+    if S.State<>'open' then raise EStickyConflict.Create('Das Haftnotizfenster ist geschlossen.');
+  end;
+begin
+  Origin:=ARequestInfo.RawHeaders.Values['Origin'];if TRuntimeConfig.UseHttps then Scheme:='https://' else Scheme:='http://';
+  if ((Origin<>'') and not TRuntimeConfig.IsAllowedCorsOrigin(Origin) and not SameText(Origin,Scheme+'localhost:'+TRuntimeConfig.HttpPort.ToString) and not SameText(Origin,Scheme+'127.0.0.1:'+TRuntimeConfig.HttpPort.ToString)) or
+     ((ARequestInfo.RawHeaders.Values['X-MailNotes-Sticky']<>'1') and not (SameText(ARequestInfo.Document,'/sticky/image') and SameText(ARequestInfo.Command,'GET') and (ARequestInfo.Params.Values['token']<>''))) then begin SendJson(AResponseInfo,'{"error":"sticky_request_not_allowed"}',403);Exit;end;
+  Doc:=nil;Payload:=nil;Response:=nil;
+  try
+    try
+      ID:=P('id');Token:=P('token');Path:=ARequestInfo.Document;
+      if Token='' then Token:=ARequestInfo.RawHeaders.Values['X-MailNotes-Editor-Session'];
+      if (SameText(Path,'/sticky/create') or SameText(Path,'/sticky/create-direct')) and SameText(ARequestInfo.Command,'POST') then begin
+        TMonitor.Enter(FDatabaseLock);
+        try
+          if SameText(Path,'/sticky/create-direct') then RequireEditorWrite(ARequestInfo,P('mailNotesId'),'')
+          else RequireEditorSession(P('editorSession'),P('mailNotesId'));
+          N:=FDatabase.FindByMailNotesID(P('mailNotesId'));
+          if (N=nil) or (N.ID=0) or N.IsDeleted then begin N.Free;raise Exception.Create('Die urspruengliche Notiz fehlt.');end;
+          try
+            Images:=FDatabase.GetNoteImages(N.ID);FileLinks:=FDatabase.FileLinks(N.MailNotesID);
+            for var I:=0 to High(Images) do begin var ImageID:=Images[I].ImageID;if not FDatabase.GetNoteImage(N.MailNotesID,ImageID,Images[I]) then raise Exception.Create('Ein Bild fehlt.');end;
+          except N.Free;raise;end;
+        finally TMonitor.Exit(FDatabaseLock);end;
+        try ID:=FStickyWindows.Store.CopyNote(N,Images,P('color'),FileLinks);finally N.Free;end;
+        FStickyWindows.Open(ID);SendJson(AResponseInfo,'{"ok":true,"id":"'+JsonEscape(ID)+'"}');Exit;
+      end;
+      if SameText(Path,'/sticky/list') and SameText(ARequestInfo.Command,'GET') then begin
+        Value:=FStickyWindows.Store.List;try SendJson(AResponseInfo,'{"notes":'+Value.ToJSON+'}');finally Value.Free;end;Exit;
+      end;
+      if SameText(Path,'/sticky/manage') and SameText(ARequestInfo.Command,'POST') then begin OpenStickyManager;SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+      if SameText(Path,'/sticky/open') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Open(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+      if SameText(Path,'/sticky/mail/take') and SameText(ARequestInfo.Command,'POST') then begin SendJson(AResponseInfo,'{"url":"'+JsonEscape(FStickyWindows.TakeMail(P('mailboxAddress')))+'"}');Exit;end;
+      if ID='' then raise Exception.Create('Haftnotiz fehlt.');
+      if SameText(Path,'/sticky/close') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Hide(ID,Token);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+      NeedSession;
+      if SameText(Path,'/sticky/collapse') and SameText(ARequestInfo.Command,'POST') then begin
+        if (P('collapsed')<>'0') and (P('collapsed')<>'1') then raise Exception.Create('Ungueltiger Fensterzustand.');
+        FStickyWindows.Collapse(ID,Token,P('collapsed')='1',StrToInt(P('height')));SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
+      if SameText(Path,'/sticky/drag') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Drag(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+      // Older prototype copies had no file-link field. Capture it once only.
+      if (ID<>'manager') and (SameText(Path,'/sticky/session') or Path.StartsWith('/sticky/files')) then begin
+        Doc:=FStickyWindows.Store.Get(ID);
+        try if Doc.GetValue('fileLinks')=nil then begin
+          TMonitor.Enter(FDatabaseLock);try FileLinks:=FDatabase.FileLinks(Doc.GetValue<string>('sourceMailId'));finally TMonitor.Exit(FDatabaseLock);end;
+          FStickyWindows.Store.EnsureFileLinks(ID,FileLinks);
+        end;finally Doc.Free;Doc:=nil;end;
+      end;
+      if Path.StartsWith('/sticky/files') then begin
+        Doc:=FStickyWindows.Store.Get(ID);var Files:=Doc.GetValue<TJSONArray>('fileLinks');
+        if SameText(Path,'/sticky/files') and SameText(ARequestInfo.Command,'GET') then begin
+          var A:=TJSONArray.Create;
+          if Files<>nil then for var L in Files do A.AddElement(TJSONObject.Create.AddPair('id',L.GetValue<string>('id'))
+            .AddPair('name',ExtractFileName(StringReplace(L.GetValue<string>('path'),'\','/',[rfReplaceAll])))
+            .AddPair('path',L.GetValue<string>('path')).AddPair('local',TJSONBool.Create(L.GetValue<string>('platform')=TAppInfo.PlatformName)));
+          Response:=TJSONObject.Create.AddPair('ok',TJSONBool.Create(True)).AddPair('files',A);SendJson(AResponseInfo,Response.ToJSON);Exit;
+        end;
+        var Link:TJSONValue:=nil;if Files<>nil then for var L in Files do if L.GetValue<string>('id')=P('linkId') then begin Link:=L;Break;end;
+        if Link=nil then raise Exception.Create('Dateiverknuepfung nicht gefunden.');
+        if SameText(Path,'/sticky/files') and SameText(ARequestInfo.Command,'DELETE') then begin FStickyWindows.Store.DeleteFileLink(ID,P('linkId'));SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+        var FilePath:=Link.GetValue<string>('path');var Available:=(Link.GetValue<string>('platform')=TAppInfo.PlatformName) and TFile.Exists(FilePath);
+        if SameText(Path,'/sticky/files/check') and SameText(ARequestInfo.Command,'GET') then begin SendJson(AResponseInfo,'{"ok":true,"available":'+LowerCase(BoolToStr(Available,True))+'}');Exit;end;
+        if SameText(Path,'/sticky/files/open') and SameText(ARequestInfo.Command,'POST') then begin
+          if not Available then raise Exception.Create('Datei ist auf diesem Geraet nicht erreichbar.');
+{$IFDEF MSWINDOWS}
+          if ShellExecute(0,'open',PChar(FilePath),nil,nil,SW_SHOWNORMAL)<=32 then raise Exception.Create('Datei konnte nicht geoeffnet werden.');
+{$ELSEIF Defined(MACOS)}
+          if not TNSWorkspace.Wrap(TNSWorkspace.OCClass.sharedWorkspace).openURL(TNSURL.Wrap(TNSURL.OCClass.fileURLWithPath(StrToNSStr(FilePath)))) then raise Exception.Create('Datei konnte nicht geoeffnet werden.');
+{$ENDIF}
+          SendJson(AResponseInfo,'{"ok":true}');Exit;
+        end;
+        SendJson(AResponseInfo,'{"error":"method_not_allowed"}',405);Exit;
+      end;
+      if SameText(Path,'/sticky/session') and SameText(ARequestInfo.Command,'GET') then begin
+        FStickyWindows.FlushLayout(ID);
+        if ID='manager' then begin SendJson(AResponseInfo,'{"closeRequested":'+LowerCase(BoolToStr(S.CloseRequested,True))+'}');Exit;end;
+        Doc:=FStickyWindows.Store.Get(ID);
+        Response:=TJSONObject.Create.AddPair('state',S.State).AddPair('ready',TJSONBool.Create(S.Ready)).AddPair('closeRequested',TJSONBool.Create(S.CloseRequested))
+          .AddPair('closeRevision',TJSONNumber.Create(S.CloseRevision)).AddPair('filesRevision',TJSONNumber.Create(0)).AddPair('feedback',S.Feedback).AddPair('color',Doc.GetValue<string>('color'))
+          .AddPair('supportsCollapse',TJSONBool.Create(True)).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('borderless',TJSONBool.Create(True)).AddPair('topmost',TJSONBool.Create(Doc.GetValue<Boolean>('topmost'))).AddPair('sourceMailId',Doc.GetValue<string>('sourceMailId'))
+          .AddPair('identity',TJSONObject.Create.AddPair('mailNotesId',ID).AddPair('messageId','sticky:'+ID).AddPair('itemId','').AddPair('conversationId','')
+            .AddPair('subject',Doc.GetValue<string>('title')).AddPair('senderName','').AddPair('senderAddress','').AddPair('mailDate',Doc.GetValue<string>('createdUtc')).AddPair('mailboxAddress',Doc.GetValue<string>('sourceMailbox')));
+        SendJson(AResponseInfo,Response.ToJSON);Exit;
+      end;
+      if SameText(Path,'/sticky/ready') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Ready(ID,Token);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+      if (SameText(Path,'/sticky/mail') or SameText(Path,'/sticky/mail-link')) and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.QueueMail(ID,P('url'));SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+      if SameText(Path,'/sticky/options') and SameText(ARequestInfo.Command,'POST') then begin
+        Color:=P('color');var Top:=-1;if P('topmost')<>'' then begin if (P('topmost')<>'0') and (P('topmost')<>'1') then raise Exception.Create('Ungueltige Fensteroption.');Top:=StrToInt(P('topmost'));end;
+        FStickyWindows.Store.Options(ID,Color,Top,-1);FStickyWindows.Apply(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
+      if SameText(Path,'/sticky/delete') and SameText(ARequestInfo.Command,'POST') then begin
+        if ID='manager' then FStickyWindows.Remove(P('noteId')) else FStickyWindows.Remove(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
+      if SameText(Path,'/sticky/image') and SameText(ARequestInfo.Command,'GET') then begin
+        Image:=FStickyWindows.Store.Image(ID,P('imageId'));AResponseInfo.ContentType:=Image.MediaType;AResponseInfo.ContentStream:=TBytesStream.Create(Image.Data);AResponseInfo.FreeContentStream:=True;AResponseInfo.ResponseNo:=200;Exit;
+      end;
+      if SameText(Path,'/sticky/note') and SameText(ARequestInfo.Command,'GET') then begin
+        Doc:=FStickyWindows.Store.Get(ID);var A:=TJSONArray.Create;
+        for var I in Doc.GetValue<TJSONArray>('images') do A.AddElement(TJSONObject.Create.AddPair('imageId',I.GetValue<string>('imageId')).AddPair('mediaType',I.GetValue<string>('mediaType')));
+        Response:=TJSONObject.Create.AddPair('found',TJSONBool.Create(True)).AddPair('mailNotesId',ID).AddPair('revision',TJSONNumber.Create(Doc.GetValue<Int64>('revision')))
+          .AddPair('content',Doc.GetValue<string>('content')).AddPair('links',Doc.GetValue<string>('links')).AddPair('isLocked',TJSONBool.Create(False)).AddPair('isFavorite',TJSONBool.Create(False))
+          .AddPair('reminderUtc','').AddPair('completedUtc','').AddPair('createdAt',Doc.GetValue<string>('createdUtc')).AddPair('modifiedAt',Doc.GetValue<string>('modifiedUtc')).AddPair('images',A);
+        SendJson(AResponseInfo,Response.ToJSON);Exit;
+      end;
+      if SameText(Path,'/sticky/note') and SameText(ARequestInfo.Command,'POST') then begin
+        if (ARequestInfo.PostStream=nil) or (ARequestInfo.PostStream.Size>24*1024*1024) then raise Exception.Create('Ungueltige oder zu grosse Haftnotiz.');
+        ARequestInfo.PostStream.Position:=0;var Bytes:TBytes;SetLength(Bytes,ARequestInfo.PostStream.Size);if Length(Bytes)>0 then ARequestInfo.PostStream.ReadBuffer(Bytes,Length(Bytes));
+        Value:=TJSONObject.ParseJSONValue(TEncoding.UTF8.GetString(Bytes));if not (Value is TJSONObject) then begin Value.Free;raise Exception.Create('Ungueltige Haftnotiz-Daten.');end;Payload:=TJSONObject(Value);
+        Response:=FStickyWindows.Store.Save(ID,Payload);SendJson(AResponseInfo,Response.ToJSON);Exit;
+      end;
+      if SameText(Path,'/sticky/external-open') and SameText(ARequestInfo.Command,'POST') then begin FEditorWindow.OpenExternal(P('url'));SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+      SendJson(AResponseInfo,'{"error":"sticky_not_found"}',404);
+    except
+      on E:ENoteLocked do SendJson(AResponseInfo,'{"error":"note_locked","message":"Bitte den grossen Editor zuerst schliessen."}',423);
+      on E:EStickyConflict do SendJson(AResponseInfo,'{"error":"sticky_conflict","message":"'+JsonEscape(E.Message)+'"}',409);
+      on E:Exception do SendJson(AResponseInfo,'{"error":"sticky_error","message":"'+JsonEscape(E.Message)+'"}',400);
+    end;
+  finally Doc.Free;Payload.Free;Response.Free;end;
 end;
 
 procedure THttpServer.HandleNoteLock(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
@@ -2481,7 +2636,7 @@ begin
   AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Origin'] := Origin;
   AResponseInfo.CustomHeaders.Values['Vary'] := 'Origin';
   AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Methods'] := 'GET, POST, DELETE, OPTIONS';
-  AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Headers'] := 'Content-Type, X-MailNotes-FileLinks, X-MailNotes-Appearance, X-MailNotes-Lock, X-MailNotes-Editor';
+  AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Headers'] := 'Content-Type, X-MailNotes-FileLinks, X-MailNotes-Appearance, X-MailNotes-Lock, X-MailNotes-Editor, X-MailNotes-Sticky, X-MailNotes-Editor-Session';
   AResponseInfo.CustomHeaders.Values['Access-Control-Max-Age'] := '600';
 end;
 

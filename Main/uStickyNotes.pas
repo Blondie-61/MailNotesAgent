@@ -1,0 +1,240 @@
+unit uStickyNotes;
+interface
+uses System.SysUtils,System.Classes,System.JSON,System.Generics.Collections,uNote,uDatabase;
+type
+  EStickyConflict=class(Exception);
+  TStickyNotes=class
+  private
+    FRoot:string;FLock:TObject;
+    function Folder(const ID:string):string;
+    procedure WriteDocument(const ID:string;Doc:TJSONObject);
+    function ReadDocument(const ID:string):TJSONObject;
+    procedure PutImage(const ID:string;Images:TJSONArray;const Image:TNoteImage);
+    procedure PruneImages(const ID:string;Doc:TJSONObject;const Content:string);
+  public
+    constructor Create(const Root:string);
+    destructor Destroy;override;
+    class function ValidColor(const Color:string):Boolean;static;
+    class procedure SetValue(Doc:TJSONObject;const Key:string;Value:TJSONValue);static;
+    function CopyNote(Note:TNote;const Images:TArray<TNoteImage>;const Color:string;const FileLinks:TArray<TNoteFileLink>=nil):string;
+    function Get(const ID:string):TJSONObject;
+    function List:TJSONArray;
+    function Save(const ID:string;Payload:TJSONObject):TJSONObject;
+    procedure Options(const ID,Color:string;Topmost,Visible:Integer);
+    procedure Collapse(const ID:string;Collapsed:Boolean;HeaderHeight,X,Y,Width,Height:Integer;TopAnchored:Boolean);
+    procedure Bounds(const ID:string;X,Y,Width,Height:Integer);
+    function Image(const ID,ImageID:string):TNoteImage;
+    procedure EnsureFileLinks(const ID:string;const Links:TArray<TNoteFileLink>);
+    procedure DeleteFileLink(const ID,LinkID:string);
+    procedure Delete(const ID:string);
+    property Root:string read FRoot;
+  end;
+implementation
+uses System.StrUtils,System.IOUtils,System.DateUtils,System.RegularExpressions,System.NetEncoding,
+{$IFDEF MSWINDOWS}Winapi.Windows{$ELSE}Posix.Stdio{$ENDIF};
+function NewID:string;
+begin Result:=LowerCase(TGUID.NewGuid.ToString).Replace('{','').Replace('}','');end;
+function ValidID(const ID:string):Boolean;
+begin Result:=TRegEx.IsMatch(ID,'\A[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}\z');end;
+function Stamp:string;
+begin Result:=DateToISO8601(TTimeZone.Local.ToUniversalTime(Now),True);end;
+constructor TStickyNotes.Create(const Root:string);
+begin inherited Create;FRoot:=TPath.GetFullPath(Root);FLock:=TObject.Create;TDirectory.CreateDirectory(FRoot);end;
+destructor TStickyNotes.Destroy;
+begin FLock.Free;inherited;end;
+class function TStickyNotes.ValidColor(const Color:string):Boolean;
+begin Result:=MatchText(Color,['cream','white','gray','mint','blue','lavender','rose','apricot']);end;
+class procedure TStickyNotes.SetValue(Doc:TJSONObject;const Key:string;Value:TJSONValue);
+var Pair:TJSONPair;
+begin Pair:=Doc.RemovePair(Key);Pair.Free;Doc.AddPair(Key,Value);end;
+function TStickyNotes.Folder(const ID:string):string;
+begin if not ValidID(ID) then raise Exception.Create('Ungueltige Haftnotiz.');Result:=TPath.Combine(FRoot,ID);end;
+function TStickyNotes.ReadDocument(const ID:string):TJSONObject;
+var V:TJSONValue;
+begin
+  V:=TJSONObject.ParseJSONValue(TFile.ReadAllText(TPath.Combine(Folder(ID),'note.json'),TEncoding.UTF8));
+  if not (V is TJSONObject) then begin V.Free;raise Exception.Create('Haftnotiz kann nicht gelesen werden.');end;
+  Result:=TJSONObject(V);
+end;
+procedure TStickyNotes.WriteDocument(const ID:string;Doc:TJSONObject);
+var Target,Temp:string;
+begin
+  Target:=TPath.Combine(Folder(ID),'note.json');Temp:=Target+'.'+NewID+'.tmp';
+  try
+    TFile.WriteAllText(Temp,Doc.ToJSON,TEncoding.UTF8);
+{$IFDEF MSWINDOWS}
+    if not MoveFileEx(PChar(Temp),PChar(Target),MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then RaiseLastOSError;
+{$ELSE}
+    if not System.SysUtils.RenameFile(Temp,Target) then RaiseLastOSError;
+{$ENDIF}
+  finally if TFile.Exists(Temp) then TFile.Delete(Temp);end;
+end;
+procedure TStickyNotes.PutImage(const ID:string;Images:TJSONArray;const Image:TNoteImage);
+var Blob:string;Old:TJSONValue;
+begin
+  if not ValidID(Image.ImageID) or (Length(Image.Data)=0) or (Length(Image.Data)>5*1024*1024) then raise EInvalidNoteImage.Create('Ungueltiges oder zu grosses Bild.');
+  if Image.MediaType='image/png' then begin
+    if (Length(Image.Data)<8) or (Image.Data[0]<>$89) or (Image.Data[1]<>$50) or (Image.Data[2]<>$4E) or (Image.Data[3]<>$47) or (Image.Data[4]<>$0D) or (Image.Data[5]<>$0A) or (Image.Data[6]<>$1A) or (Image.Data[7]<>$0A) then raise EInvalidNoteImage.Create('Ungueltiges PNG.');
+  end else if Image.MediaType='image/jpeg' then begin
+    if (Length(Image.Data)<3) or (Image.Data[0]<>$FF) or (Image.Data[1]<>$D8) or (Image.Data[2]<>$FF) then raise EInvalidNoteImage.Create('Ungueltiges JPEG.');
+  end else raise EInvalidNoteImage.Create('Nur PNG und JPEG werden unterstuetzt.');
+  Blob:=NewID;TDirectory.CreateDirectory(TPath.Combine(Folder(ID),'images'));
+  TFile.WriteAllBytes(TPath.Combine(TPath.Combine(Folder(ID),'images'),Blob),Image.Data);
+  for var I:=Images.Count-1 downto 0 do if SameText(Images.Items[I].GetValue<string>('imageId'),Image.ImageID) then begin Old:=Images.Remove(I);Old.Free;end;
+  Images.AddElement(TJSONObject.Create.AddPair('imageId',LowerCase(Image.ImageID)).AddPair('mediaType',Image.MediaType).AddPair('blob',Blob));
+end;
+procedure TStickyNotes.PruneImages(const ID:string;Doc:TJSONObject;const Content:string);
+var Images:TJSONArray;Found:Boolean;Old:TJSONValue;
+begin
+  Images:=Doc.GetValue<TJSONArray>('images');
+  for var I:=Images.Count-1 downto 0 do begin
+    Found:=TRegEx.IsMatch(Content,'mailnotes-image:'+TRegEx.Escape(Images.Items[I].GetValue<string>('imageId')), [roIgnoreCase]);
+    if not Found then begin Old:=Images.Remove(I);Old.Free;end;
+  end;
+  for var M in TRegEx.Matches(Content,'mailnotes-image:([a-fA-F0-9-]{36})') do begin
+    Found:=False;for var Item in Images do if SameText(Item.GetValue<string>('imageId'),M.Groups[1].Value) then Found:=True;
+    if not Found then raise EInvalidNoteImage.Create('Ein Bild fehlt. Die Haftnotiz wurde nicht gespeichert.');
+  end;
+end;
+function FileLinksJson(const Links:TArray<TNoteFileLink>):TJSONArray;
+begin
+  Result:=TJSONArray.Create;
+  for var L in Links do Result.AddElement(TJSONObject.Create.AddPair('id',L.ID).AddPair('path',L.Path).AddPair('platform',L.Platform));
+end;
+procedure TStickyNotes.EnsureFileLinks(const ID:string;const Links:TArray<TNoteFileLink>);
+var D:TJSONObject;
+begin
+  TMonitor.Enter(FLock);try D:=ReadDocument(ID);try
+    if D.GetValue('fileLinks')=nil then begin D.AddPair('fileLinks',FileLinksJson(Links));WriteDocument(ID,D);end;
+  finally D.Free;end;finally TMonitor.Exit(FLock);end;
+end;
+procedure TStickyNotes.DeleteFileLink(const ID,LinkID:string);
+var D:TJSONObject;A:TJSONArray;Removed:TJSONValue;
+begin
+  TMonitor.Enter(FLock);try D:=ReadDocument(ID);try
+    A:=D.GetValue<TJSONArray>('fileLinks');if A<>nil then for var I:=A.Count-1 downto 0 do
+      if A.Items[I].GetValue<string>('id')=LinkID then begin Removed:=A.Remove(I);Removed.Free;WriteDocument(ID,D);Break;end;
+  finally D.Free;end;finally TMonitor.Exit(FLock);end;
+end;
+function TStickyNotes.CopyNote(Note:TNote;const Images:TArray<TNoteImage>;const Color:string;const FileLinks:TArray<TNoteFileLink>):string;
+var Doc:TJSONObject;A:TJSONArray;Links:string;
+begin
+  if not ValidColor(Color) then raise Exception.Create('Ungueltige Hintergrundfarbe.');
+  TMonitor.Enter(FLock);
+  try
+    Result:=NewID;TDirectory.CreateDirectory(Folder(Result));Doc:=TJSONObject.Create;
+    try
+      A:=TJSONArray.Create;Links:=Note.Links;if Trim(Links)='[]' then Links:='';Doc.AddPair('id',Result).AddPair('title',Note.Subject).AddPair('sourceMailId',Note.MailNotesID).AddPair('sourceMailbox',Note.MailboxAddress)
+        .AddPair('content',Note.Content).AddPair('links',Links).AddPair('color',Color).AddPair('topmost',TJSONBool.Create(False)).AddPair('visible',TJSONBool.Create(True))
+        .AddPair('revision',TJSONNumber.Create(1)).AddPair('createdUtc',Stamp).AddPair('modifiedUtc',Stamp).AddPair('x',TJSONNumber.Create(80)).AddPair('y',TJSONNumber.Create(80))
+        .AddPair('width',TJSONNumber.Create(420)).AddPair('height',TJSONNumber.Create(480)).AddPair('images',A).AddPair('fileLinks',FileLinksJson(FileLinks));
+      for var Item in Images do PutImage(Result,A,Item);
+      PruneImages(Result,Doc,Note.Content);WriteDocument(Result,Doc);
+    except TDirectory.Delete(Folder(Result),True);Doc.Free;raise;end;
+    Doc.Free;
+  finally TMonitor.Exit(FLock);end;
+end;
+function TStickyNotes.Get(const ID:string):TJSONObject;
+begin TMonitor.Enter(FLock);try Result:=ReadDocument(ID);finally TMonitor.Exit(FLock);end;end;
+function TStickyNotes.List:TJSONArray;
+var ID:string;Doc:TJSONObject;
+begin
+  Result:=TJSONArray.Create;TMonitor.Enter(FLock);
+  try
+    for var Path in TDirectory.GetDirectories(FRoot) do begin
+      ID:=ExtractFileName(Path);if not ValidID(ID) then Continue;
+      Doc:=nil;
+      try
+        Doc:=ReadDocument(ID);
+        Result.AddElement(TJSONObject.Create.AddPair('id',ID).AddPair('title',Doc.GetValue<string>('title')).AddPair('color',Doc.GetValue<string>('color'))
+          .AddPair('closedUtc',Doc.GetValue<string>('closedUtc','')).AddPair('visible',TJSONBool.Create(Doc.GetValue<Boolean>('visible'))).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('preview',Copy(Doc.GetValue<string>('content'),1,160)));
+      except
+        Result.AddElement(TJSONObject.Create.AddPair('id',ID).AddPair('title','Haftnotiz kann nicht gelesen werden').AddPair('color','gray').AddPair('visible',TJSONBool.Create(False)).AddPair('preview','Die Datei ist beschaedigt. Andere Haftnotizen bleiben verfuegbar.'));
+      end;
+      Doc.Free;
+    end;
+  finally TMonitor.Exit(FLock);end;
+end;
+function TStickyNotes.Save(const ID:string;Payload:TJSONObject):TJSONObject;
+var Doc:TJSONObject;Images,Uploads:TJSONArray;Item:TNoteImage;Revision:Int64;Content,Base64:string;
+begin
+  TMonitor.Enter(FLock);
+  try
+    Doc:=ReadDocument(ID);
+    try
+      Revision:=Payload.GetValue<Int64>('expectedRevision');if Revision<>Doc.GetValue<Int64>('revision') then raise EStickyConflict.Create('Die Haftnotiz wurde inzwischen geaendert.');
+      Content:=Payload.GetValue<string>('content');if Length(Content)>2*1024*1024 then raise Exception.Create('Die Haftnotiz ist zu gross.');
+      Images:=Doc.GetValue<TJSONArray>('images');Uploads:=Payload.GetValue<TJSONArray>('imageUploads');
+      if Uploads<>nil then for var U in Uploads do begin
+        Item.ImageID:=U.GetValue<string>('imageId');Item.MediaType:=U.GetValue<string>('mediaType');Base64:=U.GetValue<string>('dataBase64');
+        if Length(Base64)>7*1024*1024 then raise ENoteImageTooLarge.Create('Bild ist zu gross.');
+        Item.Data:=TNetEncoding.Base64.DecodeStringToBytes(Base64);PutImage(ID,Images,Item);
+      end;
+      PruneImages(ID,Doc,Content);SetValue(Doc,'content',TJSONString.Create(Content));SetValue(Doc,'links',TJSONString.Create(Payload.GetValue<string>('links','')));
+      SetValue(Doc,'revision',TJSONNumber.Create(Revision+1));SetValue(Doc,'modifiedUtc',TJSONString.Create(Stamp));WriteDocument(ID,Doc);
+      Result:=TJSONObject.Create.AddPair('saved',TJSONBool.Create(True)).AddPair('revision',TJSONNumber.Create(Revision+1)).AddPair('mailNotesId',ID)
+        .AddPair('isLocked',TJSONBool.Create(False)).AddPair('modifiedAt',Doc.GetValue<string>('modifiedUtc'));
+      // Delete only unreferenced blobs after the new document is durable.
+      try if TDirectory.Exists(TPath.Combine(Folder(ID),'images')) then for var P in TDirectory.GetFiles(TPath.Combine(Folder(ID),'images')) do begin
+        var Keep:=False;for var I in Images do if I.GetValue<string>('blob')=ExtractFileName(P) then Keep:=True;
+        if not Keep then try TFile.Delete(P);except end;
+      end;except { Cleanup cannot turn a committed save into a reported failure. }end;
+    finally Doc.Free;end;
+  finally TMonitor.Exit(FLock);end;
+end;
+procedure TStickyNotes.Options(const ID,Color:string;Topmost,Visible:Integer);
+var Doc:TJSONObject;
+begin
+  if (Color<>'') and not ValidColor(Color) then raise Exception.Create('Ungueltige Hintergrundfarbe.');
+  TMonitor.Enter(FLock);try Doc:=ReadDocument(ID);try
+    if Color<>'' then SetValue(Doc,'color',TJSONString.Create(Color));
+    if Topmost>=0 then SetValue(Doc,'topmost',TJSONBool.Create(Topmost=1));
+    if (Visible=0) and Doc.GetValue<Boolean>('visible') then SetValue(Doc,'closedUtc',TJSONString.Create(Stamp));
+    if Visible>=0 then SetValue(Doc,'visible',TJSONBool.Create(Visible=1));
+    WriteDocument(ID,Doc);
+  finally Doc.Free;end;finally TMonitor.Exit(FLock);end;
+end;
+procedure TStickyNotes.Collapse(const ID:string;Collapsed:Boolean;HeaderHeight,X,Y,Width,Height:Integer;TopAnchored:Boolean);
+var Doc:TJSONObject;NewHeight,Expanded:Integer;WasCollapsed:Boolean;
+begin
+  if (HeaderHeight<32) or (HeaderHeight>120) or (Width<300) or (Height<32) then raise Exception.Create('Ungueltige Haftnotizgroesse.');
+  TMonitor.Enter(FLock);try Doc:=ReadDocument(ID);try
+    WasCollapsed:=Doc.GetValue<Boolean>('collapsed',False);if WasCollapsed=Collapsed then Exit;
+    if WasCollapsed then Expanded:=Doc.GetValue<Integer>('expandedHeight',480) else Expanded:=Height;
+    if Expanded<240 then Expanded:=240;
+    if Collapsed then NewHeight:=HeaderHeight else NewHeight:=Expanded;
+    if TopAnchored then Y:=Y+Height-NewHeight;
+    SetValue(Doc,'collapsed',TJSONBool.Create(Collapsed));SetValue(Doc,'expandedHeight',TJSONNumber.Create(Expanded));
+    SetValue(Doc,'x',TJSONNumber.Create(X));SetValue(Doc,'y',TJSONNumber.Create(Y));
+    SetValue(Doc,'width',TJSONNumber.Create(Width));SetValue(Doc,'height',TJSONNumber.Create(NewHeight));WriteDocument(ID,Doc);
+  finally Doc.Free;end;finally TMonitor.Exit(FLock);end;
+end;
+procedure TStickyNotes.Bounds(const ID:string;X,Y,Width,Height:Integer);
+var Doc:TJSONObject;
+begin
+  if (Width<300) or (Height<32) or (Width>16000) or (Height>16000) then Exit;
+  TMonitor.Enter(FLock);try Doc:=ReadDocument(ID);try
+    if not Doc.GetValue<Boolean>('collapsed',False) and (Height<240) then Exit;
+    if (Doc.GetValue<Integer>('x')=X) and (Doc.GetValue<Integer>('y')=Y) and (Doc.GetValue<Integer>('width')=Width) and (Doc.GetValue<Integer>('height')=Height) then Exit;
+    SetValue(Doc,'x',TJSONNumber.Create(X));SetValue(Doc,'y',TJSONNumber.Create(Y));SetValue(Doc,'width',TJSONNumber.Create(Width));SetValue(Doc,'height',TJSONNumber.Create(Height));WriteDocument(ID,Doc);
+  finally Doc.Free;end;finally TMonitor.Exit(FLock);end;
+end;
+function TStickyNotes.Image(const ID,ImageID:string):TNoteImage;
+var Doc:TJSONObject;Blob:string;
+begin
+  if not ValidID(ImageID) then raise Exception.Create('Ungueltiges Bild.');
+  Result:=Default(TNoteImage);TMonitor.Enter(FLock);try Doc:=ReadDocument(ID);try
+    for var I in Doc.GetValue<TJSONArray>('images') do if SameText(I.GetValue<string>('imageId'),ImageID) then begin
+      Blob:=I.GetValue<string>('blob');if not ValidID(Blob) then raise Exception.Create('Ungueltige Bilddatei.');
+      Result.ImageID:=ImageID;Result.MediaType:=I.GetValue<string>('mediaType');Result.Data:=TFile.ReadAllBytes(TPath.Combine(TPath.Combine(Folder(ID),'images'),Blob));Exit;
+    end;
+    raise Exception.Create('Bild nicht gefunden.');
+  finally Doc.Free;end;finally TMonitor.Exit(FLock);end;
+end;
+procedure TStickyNotes.Delete(const ID:string);
+var Trash:string;
+begin TMonitor.Enter(FLock);try
+  Trash:=TPath.Combine(FRoot,'.deleted-'+NewID);TDirectory.Move(Folder(ID),Trash);
+  try TDirectory.Delete(Trash,True);except { The committed deletion remains hidden even if cleanup is delayed. }end;
+finally TMonitor.Exit(FLock);end;end;
+end.

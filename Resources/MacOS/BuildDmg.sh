@@ -96,6 +96,8 @@ Das Outlook-Add-in wird vom Agenten aus dem App-Bundle uebernommen.
 
 Die persoenliche Datenbank liegt ausserhalb des App-Bundles.
 Vor einem Update bitte eine Datenbanksicherung erstellen.
+Desktop-Haftnotizen liegen separat unter ~/Library/Application Support/MailNotes/StickyNotes.
+Diesen Ordner zusaetzlich sichern; die automatische SQLite-Sicherung enthaelt ihn noch nicht.
 Die Migration ergaenzt das Schema einschliesslich optionaler Notizversionierung auf Version 13.
 
 Der Agent muss https://localhost:48571 erreichen koennen.

@@ -81,3 +81,12 @@ Tests/AutoLockMacBuild/
 !Resources/Windows/WebView2/x86/WebView2Loader.dll
 
 Tests/Release142MacBuild/
+
+# Release 1.5 local build and backup output
+._*
+.DAV/
+*.before-*
+Resources/AddIn.sticky-staging.incomplete-*/
+Resources/MailNotesAgent
+Tests/*Build/
+Setup/Output*/
