@@ -1,4 +1,4 @@
-unit uStickyWindows;
+﻿unit uStickyWindows;
 interface
 uses System.SysUtils,System.Classes,System.JSON,System.Generics.Collections,uStickyPolicy,uStickyContext,uStickyNotes,uNoteEditorWindow,uNoteEditorSession,
 {$IFDEF MSWINDOWS}Winapi.Windows,Winapi.Messages{$ELSE}System.TypInfo,Macapi.ObjectiveC,Macapi.Foundation{$ENDIF};
@@ -33,17 +33,19 @@ type
     constructor Create(const Root,BaseURL:string);
     destructor Destroy;override;
     function List:TJSONArray;
-{$IF Defined(MAILNOTES_STICKY_TEST)}procedure TestContext(Value:TJSONObject);function TestVisible(const ID:string):Boolean;function TestForeground(const ID:string):Boolean;function TestContextSpaces(const ID:string):Boolean;procedure TestResize(const ID:string;Width,Height:Integer);{$ENDIF}
+{$IF Defined(MAILNOTES_STICKY_TEST)}function TestImageFile(const ID,Path:string):Boolean;function TestClipboardImage(const ID:string;const Data:TBytes):Boolean;procedure TestContext(Value:TJSONObject);function TestVisible(const ID:string):Boolean;function TestForeground(const ID:string):Boolean;function TestContextSpaces(const ID:string):Boolean;procedure TestResize(const ID:string;Width,Height:Integer);{$ENDIF}
     procedure Tick;
     function ContextInfo(Inventory:Boolean=False):TJSONObject;
     function Allows(Policy,Environment:TJSONObject):Boolean;
     procedure SetReminderNotifier(const Value:TProc<Integer>);
     procedure ProcessCommands;
-    {$IF Defined(MAILNOTES_STICKY_TEST)}function TestSnapshot(const ID:string):TEditorSnapshot;function TestFrame(const ID:string):Boolean;procedure TestCapture(const ID,FileName:string);{$ENDIF}
+    {$IF Defined(MAILNOTES_STICKY_TEST)}function TestSnapshot(const ID:string):TEditorSnapshot;function TestAppearance(const ID:string;Opacity:Integer;Ghost:Boolean):Boolean;
+    function TestFrame(const ID:string):Boolean;procedure TestCapture(const ID,FileName:string);{$ENDIF}
     procedure Restore;
     procedure Open(const ID:string);
     procedure Toggle(const ID:string);
     procedure RequestHide(const ID:string);
+    procedure PickImage(const ID:string);
     function Snapshot(const ID,Token:string):TEditorSnapshot;
     procedure Hide(const ID,Token:string);
     procedure Remove(const ID:string);
@@ -117,13 +119,16 @@ begin
         else if C[1]='T' then begin
           var D:=FStore.Get(ID);
           try
-            if D.GetValue<Boolean>('visible',False) then begin
+            if D.GetValue<Boolean>('ghost',False) then begin
+              FStore.Options(ID,'',-1,1,-1,0);OpenNative(ID);
+            end else if D.GetValue<Boolean>('visible',False) then begin
               // Let the editor flush pending changes before its normal close handshake.
               if FWindows.TryGetValue(ID,Window) and (Window.Session.Snapshot.State='open') then Window.Session.RequestClose
               else FStore.Options(ID,'',-1,0);
             end else begin FStore.Options(ID,'',-1,1);OpenNative(ID);end;
           finally D.Free;end;
         end
+        else if C[1]='I' then begin if FWindows.TryGetValue(ID,Window) then begin TMonitor.Exit(FLock);try Window.PickImage;finally TMonitor.Enter(FLock);end;end;end
         else if C[1]='O' then OpenNative(ID)
         else if C[1]='C' then begin var P:=ID.IndexOf(':');if P<2 then raise Exception.Create('Ungueltiges Fensterkommando.');CollapseNative(ID.Substring(P+1),ID[1]='1',StrToInt(ID.Substring(1,P-1)));end
         else if C[1]='V' then PopupNative(ID.Substring(1),ID[1]='1')
@@ -158,6 +163,7 @@ begin
       var S:=W.Session.Snapshot;
       if (S.WindowWidth>0) and not StoredBounds then W.ConfigureDesktop(S.WindowX,S.WindowY,S.WindowWidth,S.WindowHeight,D.GetValue<Boolean>('topmost'),True,D.GetValue<Boolean>('collapsed',False))
       else W.ConfigureDesktop(D.GetValue<Integer>('x'),D.GetValue<Integer>('y'),D.GetValue<Integer>('width'),D.GetValue<Integer>('height'),D.GetValue<Boolean>('topmost'),True,D.GetValue<Boolean>('collapsed',False));
+      W.SetDesktopAppearance(D.GetValue<Integer>('opacity',100),D.GetValue<Boolean>('ghost',False));
     finally D.Free;end;
   end;
   if ID<>'manager' then begin
@@ -177,6 +183,8 @@ begin
   end;finally Env.Free;end;
 end;
 {$IF Defined(MAILNOTES_STICKY_TEST)}
+function TStickyWindows.TestImageFile(const ID,Path:string):Boolean;begin Result:=FWindows[ID].TestImageFile(Path);end;
+function TStickyWindows.TestClipboardImage(const ID:string;const Data:TBytes):Boolean;begin Result:=FWindows[ID].TestClipboardImage(Data);end;
 procedure TStickyWindows.TestContext(Value:TJSONObject);begin FContext.InjectForTest(Value);end;
 procedure TStickyWindows.TestResize(const ID:string;Width,Height:Integer);
 var S:TEditorSnapshot;
@@ -221,7 +229,9 @@ begin
   for var R in Due do begin FStore.Options(R.ID,'',-1,1);TMonitor.Enter(FLock);try if not FWindows.TryGetValue(R.ID,W) or (W.Session.Snapshot.State<>'open') then OpenNative(R.ID,False,False);finally TMonitor.Exit(FLock);end;end;
 end;
 procedure TStickyWindows.Open(const ID:string);
-begin if ID<>'manager' then FStore.Options(ID,'',-1,1);Enqueue('O'+ID);end;
+begin if ID<>'manager' then FStore.Options(ID,'',-1,1,-1,0);Enqueue('O'+ID);end;
+procedure TStickyWindows.PickImage(const ID:string);
+begin if ID='manager' then raise EStickyConflict.Create('Ungueltige Haftnotiz.');Enqueue('I'+ID);end;
 procedure TStickyWindows.RequestHide(const ID:string);
 begin if ID='manager' then raise EStickyConflict.Create('Ungueltige Haftnotiz.');Enqueue('Q'+ID);end;
 procedure TStickyWindows.Toggle(const ID:string);
@@ -268,6 +278,8 @@ begin Enqueue('D'+ID);end;
 procedure TStickyWindows.Apply(const ID:string);
 begin Enqueue('A'+ID);end;
 {$IF Defined(MAILNOTES_STICKY_TEST)}
+function TStickyWindows.TestAppearance(const ID:string;Opacity:Integer;Ghost:Boolean):Boolean;
+begin Result:=FWindows[ID].TestAppearance(Opacity,Ghost);end;
 function TStickyWindows.TestFrame(const ID:string):Boolean;
 begin Result:=FWindows[ID].TestWindowFrame;end;
 procedure TStickyWindows.TestCapture(const ID,FileName:string);

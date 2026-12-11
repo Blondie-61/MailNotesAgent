@@ -1,9 +1,9 @@
-program StickyPolicyUITests;
+﻿program StickyPolicyUITests;
 {$APPTYPE CONSOLE}
 {$IFDEF MSWINDOWS}{$R '..\Resources\Windows\MailNotesIcons.res'}{$ENDIF}
 uses
 {$IFDEF MSWINDOWS}Winapi.Windows,{$ELSE}Posix.Stdlib,Macapi.AppKit,Macapi.Foundation,Macapi.Helpers,{$ENDIF}
- System.SysUtils,System.Classes,System.IOUtils,System.JSON,System.DateUtils,
+ System.SysUtils,System.Classes,System.IOUtils,System.JSON,System.DateUtils,System.NetEncoding,
  uAppPaths,uRuntimeConfig,uDatabase,uNote,uHttpServer,uTrayIcon,uStickyContext,IdHTTP;
 procedure Check(Value:Boolean;const Message:string);
 begin if not Value then raise Exception.Create(Message);end;
@@ -71,6 +71,40 @@ begin
     until Ready or (Now>Deadline);
     if not Ready then begin var Failure:=Server.StickySnapshotForTest(StickyID);WriteLn('INITIAL ',Failure.State,' ',Failure.Feedback);end;
     Check(Ready,'Sticky native page did not initialize');
+    Check(Server.StickyAppearanceForTest(StickyID,100,False),'Old/new notes default to opaque and interactive');
+    var AppearanceToken:=Server.StickySnapshotForTest(StickyID).Token;
+    var BeforeAppearance:=Server.StickySnapshotForTest(StickyID);
+    Form.Clear;Form.Values['id']:=StickyID;Form.Values['token']:=AppearanceToken;Form.Values['opacity']:='15';
+    var Rejected:=False;try Client.Post('http://localhost:48580/sticky/options',Form);except on E:EIdHTTPProtocolException do Rejected:=E.ErrorCode=400;end;
+    Check(Rejected,'Non-step opacity must be rejected');
+    Form.Values['opacity']:='40';Form.Values['ghost']:='1';Client.Post('http://localhost:48580/sticky/options',Form);
+    Deadline:=IncSecond(Now,8);Ready:=False;repeat Pump;Ready:=Server.StickyAppearanceForTest(StickyID,40,True);until Ready or(Now>Deadline);
+    Check(Ready,'Native ghost must apply opacity and click-through');
+    var AppearanceDoc:=Server.StickyStoredForTest(StickyID);try Check((AppearanceDoc.GetValue<Integer>('opacity')=40) and AppearanceDoc.GetValue<Boolean>('ghost'),'Appearance must persist in independent document');finally AppearanceDoc.Free;end;
+    Check(TTrayIcon.TestStickyMenu(Server,StickyID,True),'Ghost must be recoverable through tray menu');
+    Deadline:=IncSecond(Now,8);Ready:=False;repeat Pump;Ready:=Server.StickyAppearanceForTest(StickyID,40,False);until Ready or(Now>Deadline);
+    Check(Ready and Server.StickyVisibleForTest(StickyID),'Menu recovery must restore interaction while preserving opacity and visibility');
+    var AfterAppearance:=Server.StickySnapshotForTest(StickyID);
+    Check((BeforeAppearance.WindowWidth=AfterAppearance.WindowWidth) and (BeforeAppearance.WindowHeight=AfterAppearance.WindowHeight),'Ghost options must preserve window size');
+    Form.Clear;Form.Values['id']:=StickyID;Form.Values['token']:=AppearanceToken;Form.Values['opacity']:='100';Form.Values['ghost']:='0';Client.Post('http://localhost:48580/sticky/options',Form);
+    Deadline:=IncSecond(Now,8);Ready:=False;repeat Pump;Ready:=Server.StickyAppearanceForTest(StickyID,100,False);until Ready or(Now>Deadline);Check(Ready,'Opaque interactive state must restore');
+    WriteLn('PASS native opacity, click-through, persistence, invalid-step rejection and tray recovery without hiding');
+    var Picture:=TNetEncoding.Base64.DecodeStringToBytes('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC');
+    var PicturePath:=TPath.Combine(Folder,'tiny.png');TFile.WriteAllBytes(PicturePath,Picture);
+    Check(Server.StickyImageFileForTest(StickyID,PicturePath),'Desktop image drop must accept PNG');
+    Deadline:=IncSecond(Now,15);Ready:=False;
+    repeat Pump;var ImageDoc:=Server.StickyStoredForTest(StickyID);try Ready:=ImageDoc.GetValue<TJSONArray>('images').Count=1;finally ImageDoc.Free;end;until Ready or(Now>Deadline);
+    Check(Ready,'Native dropped image must reach sticky image storage');
+    Check(Server.StickyClipboardImageForTest(StickyID,Picture),'Native clipboard image must be accepted');
+    Deadline:=IncSecond(Now,15);Ready:=False;
+    repeat Pump;var ImageDoc:=Server.StickyStoredForTest(StickyID);try Ready:=ImageDoc.GetValue<TJSONArray>('images').Count=2;finally ImageDoc.Free;end;until Ready or(Now>Deadline);
+    Check(Ready,'Native clipboard image must reach sticky image storage');
+    var ImageDoc:=Server.StickyStoredForTest(StickyID);var StoredImageID:string;
+    try StoredImageID:=ImageDoc.GetValue<TJSONArray>('images').Items[0].GetValue<string>('imageId');finally ImageDoc.Free;end;
+    var ImageBytes:=TMemoryStream.Create;
+    try Client.Get('http://localhost:48580/sticky/image?id='+StickyID+'&token='+Server.StickySnapshotForTest(StickyID).Token+'&imageId='+StoredImageID,ImageBytes);Check(ImageBytes.Size=Length(Picture),'Stored sticky PNG must be readable after autosave');finally ImageBytes.Free;end;
+    WriteLn('PASS actual native desktop image drop and clipboard, independent save and retrieval');
+
     var CompactToken:=Server.StickySnapshotForTest(StickyID).Token;
     Server.ResizeStickyForTest(StickyID,260,120);Deadline:=IncSecond(Now,1);repeat Pump;until Now>Deadline;
     var Small:=Server.StickySnapshotForTest(StickyID);Check((Small.WindowWidth=260) and (Small.WindowHeight=120),'Native sticky must allow 260x120');
@@ -159,6 +193,7 @@ Check(Server.StickyFrameForTest(StickyID),'Caption, resize edge or keyboard focu
     repeat Pump;try var Reopened:=Server.StickySnapshotForTest(StickyID);Ready:=Reopened.Ready and (Reopened.State='open') and (Reopened.Token<>StickyToken);except Ready:=False;end;until Ready or (Now>Deadline);
     if not Ready then begin var Failure:=Server.StickySnapshotForTest(StickyID);WriteLn('REOPEN ',Failure.State,' feedback=',Failure.Feedback,' url=',Failure.URL);Server.CaptureStickyForTest(StickyID,ImageFile);Deadline:=IncSecond(Now,2);repeat Pump;until Now>Deadline;end;
     Check(Ready,'Hidden sticky could not reopen');
+    var ReopenedImages:=Server.StickyStoredForTest(StickyID);try Check(ReopenedImages.GetValue<TJSONArray>('images').Count=2,'Sticky images must survive closing and reopening');finally ReopenedImages.Free;end;
     var Snoozed:=Server.StickyStoredForTest(StickyID);try Check(Snoozed.GetValue<string>('reminderUtc','')<>'','Manual reopen must preserve snooze reminder');finally Snoozed.Free;end;
     Check(Server.StickySnapshotForTest(StickyID).Token<>StickyToken,'Reopening must create fresh session');
     Geometry:=Server.StickySnapshotForTest(StickyID);Check(Geometry.WindowWidth<=500,'Reopened window lost compact size');

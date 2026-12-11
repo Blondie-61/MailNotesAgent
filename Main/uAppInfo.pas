@@ -92,7 +92,7 @@ begin
     ]
   );
 {$ELSE}
-  Result := '1.5.2.1';
+  Result := '1.5.3.0';
 {$ENDIF}
 end;
 

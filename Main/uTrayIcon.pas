@@ -6,7 +6,7 @@ interface
 uses
   Winapi.Windows,
   Winapi.Messages,
-  Winapi.ActiveX,
+  Winapi.ActiveX, Vcl.Controls,
   uUpdater,
   uHttpServer,
   uBackupScheduler, uReminderScheduler;
@@ -104,6 +104,7 @@ type
     FWindowHandle: HWND;
     FPopupMenu: HMENU;
     FStickyMenu:HMENU;FStickyMenuIDs:TArray<string>;
+    FStickyMenuHints:TArray<string>;FStickyHint:THintWindow;FStickyHintText:string;
     FUseLightInk: Boolean;
     FIconHandle: HICON;
     FIconAdded: Boolean;
@@ -220,7 +221,7 @@ type
 implementation
 
 uses
-  System.SysUtils, System.JSON,
+  System.SysUtils, System.JSON, System.DateUtils,
   System.IOUtils,
   uAppPaths, uIconAppearance, uDiagnostics
 {$IF Defined(MSWINDOWS)}
@@ -267,12 +268,46 @@ end;
 const MENU_STICKY_NOTES = 1038;
 
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
+procedure StickyMenuText(Note:TJSONValue;out Caption,HintText:string);
+const Days:array[1..7] of string=('So.','Mo.','Di.','Mi.','Do.','Fr.','Sa.');
+var Title,Stamp:string;UTC,Local:TDateTime;Policy:TJSONObject;
+begin
+  Title:=Trim(Note.GetValue<string>('title',''));if Title='' then Title:='Haftnotiz';
+  HintText:=Title;
+  Caption:=Title.Replace(#13,' ').Replace(#10,' ').Replace(#9,' ');
+  if Length(Caption)>40 then begin
+    Caption:=Copy(Caption,1,39);
+    if (Length(Caption)>0) and (Ord(Caption[Length(Caption)]) >= $D800) and (Ord(Caption[Length(Caption)]) <= $DBFF) then Delete(Caption,Length(Caption),1);
+    Caption:=TrimRight(Caption)+#$2026;
+  end;
+  if Note.GetValue<Boolean>('ghost',False) then begin
+    Caption:=#$25C7+' '+Caption;HintText:=HintText+sLineBreak+'Ghostmode – zum Zurückholen auswählen';
+  end;
+  Policy:=Note.GetValue<TJSONObject>('policy',nil);
+  if Policy<>nil then begin
+    Stamp:=Policy.GetValue<string>('reminderUtc','');
+    if (Stamp<>'') and TryISO8601ToDate(Stamp,UTC,True) then begin
+      Local:=TTimeZone.Local.ToLocalTime(UTC);
+      if (Trunc(Local)>=Date) and (Trunc(Local)<Date+7) then Stamp:=Days[DayOfWeek(Local)]
+      else Stamp:=FormatDateTime('dd.mm.',Local);
+      Caption:=Caption+' ('+Stamp+', '+FormatDateTime('hh:nn',Local)+')';
+      // U+FE0E explicitly requests monochrome text rather than a coloured emoji.
+      HintText:=HintText+sLineBreak+#$23F0+#$FE0E+' Aufwecken: '+Days[DayOfWeek(Local)]+', '+FormatDateTime('dd.mm.yyyy, hh:nn',Local)+' Uhr';
+    end;
+  end;
+  if Note.GetValue<Boolean>('visible',False) and not Note.GetValue<Boolean>('displayed',False) then begin
+    Caption:=Caption+' (wartet)';HintText:=HintText+sLineBreak+'Wartet auf zugeordnetes Fenster';
+  end;
+end;
+{$ENDIF}
+
+{$IF Defined(MSWINDOWS) or Defined(MACOS)}
 procedure TTrayIcon.RefreshStickyMenu;
-var Notes:TJSONArray;Caption,ID:string;
+var Notes:TJSONArray;Caption,ID,HintText:string;
 {$IFDEF MSWINDOWS}var Flags:UINT;{$ELSE}var Item:NSMenuItem;{$ENDIF}
 begin
 {$IFDEF MSWINDOWS}  if FStickyMenu=0 then Exit;
-  while GetMenuItemCount(FStickyMenu)>0 do DeleteMenu(FStickyMenu,0,MF_BYPOSITION);FStickyMenuIDs:=nil;
+  while GetMenuItemCount(FStickyMenu)>0 do DeleteMenu(FStickyMenu,0,MF_BYPOSITION);FStickyMenuIDs:=nil;FStickyMenuHints:=nil;
 {$ELSE}  if FStickyMenu=nil then Exit;FStickyMenu.removeAllItems;{$ENDIF}
 
   Notes:=nil;
@@ -282,14 +317,13 @@ begin
 {$IFDEF MSWINDOWS}AppendMenu(FStickyMenu,MF_STRING or MF_GRAYED,0,'Keine Haftnotizen');
 {$ELSE}Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr('Keine Haftnotizen'),nil,StrToNSStr('')));Item.setEnabled(False);FStickyMenu.addItem(Item);Item.release;{$ENDIF}
     end else for var Note in Notes do begin
-      Caption:=Note.GetValue<string>('title');if Caption='' then Caption:='Haftnotiz';if Length(Caption)>80 then Caption:=Copy(Caption,1,77)+'...';
-      ID:=Note.GetValue<string>('id');
-      if Note.GetValue<Boolean>('visible',False) and not Note.GetValue<Boolean>('displayed',False) then Caption:=Caption+' (Wartet auf Fenster)';
+      StickyMenuText(Note,Caption,HintText);ID:=Note.GetValue<string>('id');
 {$IFDEF MSWINDOWS}
       if Length(FStickyMenuIDs)>=5000 then Break;Flags:=MF_STRING;if Note.GetValue<Boolean>('visible',False) then Flags:=Flags or MF_CHECKED;
-      AppendMenu(FStickyMenu,Flags,30000+Length(FStickyMenuIDs),PChar(Caption));FStickyMenuIDs:=FStickyMenuIDs+[ID];
+      AppendMenu(FStickyMenu,Flags,30000+Length(FStickyMenuIDs),PChar(Caption.Replace('&','&&')));FStickyMenuIDs:=FStickyMenuIDs+[ID];FStickyMenuHints:=FStickyMenuHints+[HintText];
 {$ELSE}
       Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr(Caption),sel_getUid('showStickyNote:'),StrToNSStr('')));
+      Item.setToolTip(StrToNSStr(HintText));
       Item.setTarget(FMenuHandler.GetObjectID);Item.setRepresentedObject((StrToNSStr(ID) as ILocalObject).GetObjectID);
       if Note.GetValue<Boolean>('visible',False) then Item.setState(1) else Item.setState(0);
       FStickyMenu.addItem(Item);Item.release;
@@ -309,8 +343,20 @@ end;
 
 {$IF Defined(MAILNOTES_STICKY_TEST)}
 class function TTrayIcon.TestStickyMenu(Server:THttpServer;const ID:string;WasVisible:Boolean):Boolean;
-var Tray:TTrayIcon;
+var Tray:TTrayIcon;TestNote:TJSONObject;Caption,HintText:string;Local:TDateTime;
 begin
+  TestNote:=TJSONObject.Create.AddPair('title',StringOfChar('X',90)).AddPair('visible',TJSONBool.Create(True)).AddPair('displayed',TJSONBool.Create(False))
+    .AddPair('policy',TJSONObject.Create.AddPair('reminderUtc','2026-12-14T08:00:00Z'));
+  try
+    StickyMenuText(TestNote,Caption,HintText);Local:=TTimeZone.Local.ToLocalTime(EncodeDateTime(2026,12,14,8,0,0,0));
+    Result:=(Length(Caption)<80) and Caption.Contains(#$2026) and Caption.Contains('(wartet)') and
+      HintText.StartsWith(StringOfChar('X',90)+sLineBreak) and HintText.Contains(#$23F0+#$FE0E+' Aufwecken: ') and
+      HintText.Contains(FormatDateTime('dd.mm.yyyy, hh:nn',Local)) and HintText.EndsWith('Wartet auf zugeordnetes Fenster');
+    if not Result then Exit;
+    TestNote.RemovePair('policy').Free;TestNote.RemovePair('visible').Free;
+    StickyMenuText(TestNote,Caption,HintText);
+    Result:=(Length(Caption)=40) and not HintText.Contains(sLineBreak);if not Result then Exit;
+  finally TestNote.Free;end;
   // Isolated menu only: no status item, update check, scheduler or production settings.
   Tray:=TTrayIcon.NewInstance as TTrayIcon;Tray.FHttpServer:=Server;
   try
@@ -328,6 +374,8 @@ begin
     Tray.FMenuHandler.menuWillOpen(Tray.FStickyMenu);
     Result:=(Tray.FStickyMenu.numberOfItems=3) and
       (NSStrToStr(TNSString.Wrap(Tray.FStickyMenu.itemAtIndex(0).representedObject))=ID) and
+      (Length(NSStrToStr(Tray.FStickyMenu.itemAtIndex(0).title))<80) and
+      (NSStrToStr(Tray.FStickyMenu.itemAtIndex(0).toolTip)<>'') and
       ((Tray.FStickyMenu.itemAtIndex(0).state<>0)=WasVisible);
     if Result then Tray.FStickyMenu.performActionForItemAtIndex(0);
 {$ENDIF}
@@ -552,8 +600,30 @@ begin
   end;
 
   case Message.Msg of
+    WM_MENUSELECT:
+      begin
+        KillTimer(FWindowHandle,1039);if FStickyHint<>nil then FStickyHint.ReleaseHandle;
+        FStickyHintText:='';
+        var Index:=Integer(LoWord(Message.WParam))-30000;
+        if (HMENU(Message.LParam)=FStickyMenu) and ((HiWord(Message.WParam) and MF_POPUP)=0) and
+          (Index>=0) and (Index<Length(FStickyMenuHints)) then begin
+          FStickyHintText:=FStickyMenuHints[Index];SetTimer(FWindowHandle,1039,650,nil);
+        end;
+        Message.Result:=0;Exit;
+      end;
+    WM_EXITMENULOOP:
+      begin KillTimer(FWindowHandle,1039);FStickyHintText:='';if FStickyHint<>nil then FStickyHint.ReleaseHandle;Message.Result:=0;Exit;end;
     WM_TIMER:
-      if Message.WParam = TIMER_APPEARANCE then
+      if Message.WParam=1039 then begin
+        KillTimer(FWindowHandle,1039);
+        if FStickyHintText<>'' then begin
+          if FStickyHint=nil then FStickyHint:=THintWindow.Create(nil);
+          var P:TPoint;GetCursorPos(P);
+          var R:=FStickyHint.CalcHintRect(520,FStickyHintText,nil);OffsetRect(R,P.X+16,P.Y+20);
+          FStickyHint.ActivateHint(R,FStickyHintText);
+        end;
+        Message.Result:=0;Exit;
+      end else if Message.WParam = TIMER_APPEARANCE then
       begin RefreshAppearance;Message.Result := 0;Exit;end
       else if Message.WParam = TIMER_AUTO_UPDATE then
       begin
@@ -638,6 +708,7 @@ end;
 
 procedure TTrayIcon.DestroyTrayMenu;
 begin
+  KillTimer(FWindowHandle,1039);FreeAndNil(FStickyHint);
   if FPopupMenu <> 0 then
   begin
     DestroyMenu(FPopupMenu);

@@ -127,7 +127,8 @@ type
 {$IF Defined(MAILNOTES_EDITOR_UI_TEST)}
     procedure CaptureEditorPreview(const FileName:string);
 {$ENDIF}
-    {$IF Defined(MAILNOTES_STICKY_TEST)}procedure StickyContextForTest(Value:TJSONObject);procedure StickyTickForTest;function StickyVisibleForTest(const ID:string):Boolean;function StickyFocusedForTest(const ID:string):Boolean;function StickySpacesForTest(const ID:string):Boolean;procedure ResizeStickyForTest(const ID:string;Width,Height:Integer);function StickyStoredForTest(const ID:string):TJSONObject;function StickySnapshotForTest(const ID:string):TEditorSnapshot;function StickyFrameForTest(const ID:string):Boolean;procedure CaptureStickyForTest(const ID,FileName:string);{$ENDIF}
+    {$IF Defined(MAILNOTES_STICKY_TEST)}function StickyImageFileForTest(const ID,Path:string):Boolean;function StickyClipboardImageForTest(const ID:string;const Data:TBytes):Boolean;procedure StickyContextForTest(Value:TJSONObject);procedure StickyTickForTest;function StickyVisibleForTest(const ID:string):Boolean;function StickyFocusedForTest(const ID:string):Boolean;function StickySpacesForTest(const ID:string):Boolean;procedure ResizeStickyForTest(const ID:string;Width,Height:Integer);function StickyStoredForTest(const ID:string):TJSONObject;function StickySnapshotForTest(const ID:string):TEditorSnapshot;function StickyAppearanceForTest(const ID:string;Opacity:Integer;Ghost:Boolean):Boolean;
+    function StickyFrameForTest(const ID:string):Boolean;procedure CaptureStickyForTest(const ID,FileName:string);{$ENDIF}
     constructor Create(ADatabase: TDatabase);
     destructor Destroy; override;
 
@@ -175,6 +176,8 @@ begin
 end;
 
 {$IF Defined(MAILNOTES_STICKY_TEST)}
+function THttpServer.StickyImageFileForTest(const ID,Path:string):Boolean;begin Result:=FStickyWindows.TestImageFile(ID,Path);end;
+function THttpServer.StickyClipboardImageForTest(const ID:string;const Data:TBytes):Boolean;begin Result:=FStickyWindows.TestClipboardImage(ID,Data);end;
 procedure THttpServer.StickyContextForTest(Value:TJSONObject);begin FStickyWindows.TestContext(Value);end;
 procedure THttpServer.StickyTickForTest;begin FStickyWindows.Tick;end;
 procedure THttpServer.ResizeStickyForTest(const ID:string;Width,Height:Integer);begin FStickyWindows.TestResize(ID,Width,Height);end;
@@ -182,6 +185,8 @@ function THttpServer.StickyStoredForTest(const ID:string):TJSONObject;begin Resu
 function THttpServer.StickySpacesForTest(const ID:string):Boolean;begin Result:=FStickyWindows.TestContextSpaces(ID);end;
 function THttpServer.StickyFocusedForTest(const ID:string):Boolean;begin Result:=FStickyWindows.TestForeground(ID);end;
 function THttpServer.StickyVisibleForTest(const ID:string):Boolean;begin Result:=FStickyWindows.TestVisible(ID);end;
+function THttpServer.StickyAppearanceForTest(const ID:string;Opacity:Integer;Ghost:Boolean):Boolean;
+begin Result:=FStickyWindows.TestAppearance(ID,Opacity,Ghost);end;
 function THttpServer.StickyFrameForTest(const ID:string):Boolean;
 begin Result:=FStickyWindows.TestFrame(ID);end;
 procedure THttpServer.CaptureStickyForTest(const ID,FileName:string);
@@ -808,7 +813,7 @@ begin
     AResponseInfo,
     '{' +
     '"name":"MailNotesAgent",' +
-    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true,"noteVersions":true,"iconAppearance":true,"noteLock":true,"noteAutoLock":true,"nativeEditor":true,"stickyNotes":true,"stickyFileLinks":true,"stickyDirectCopy":true,"stickyPolicies":true,"stickyWindowPicker":true,"stickyCompactWindows":true,"stickyAccessProbe":true,"stickyContextWindowFix":true,"stickyMenuToggle":true,"stickyManagerActiveSpace":true,"stickySnoozeHides":true,"stickyScheduledReminderHides":true},' +
+    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true,"noteVersions":true,"iconAppearance":true,"noteLock":true,"noteAutoLock":true,"nativeEditor":true,"stickyNotes":true,"stickyFileLinks":true,"stickyDirectCopy":true,"stickyPolicies":true,"stickyWindowPicker":true,"stickyCompactWindows":true,"stickyAccessProbe":true,"stickyContextWindowFix":true,"stickyMenuToggle":true,"stickyManagerActiveSpace":true,"stickySnoozeHides":true,"stickyScheduledReminderHides":true,"stickyNativeImages":true},' +
     '"debugEnabled":' + LowerCase(BoolToStr(TMNDiagnostics.DebugEnabled, True)) + ',' +
     '"version":"' + JsonEscape(TAppInfo.Version) + '",' +
     '"platform":"' + JsonEscape(TAppInfo.PlatformName) + '",' +
@@ -1240,16 +1245,20 @@ begin
         Doc:=FStickyWindows.Store.Get(ID);
         Response:=TJSONObject.Create.AddPair('state',S.State).AddPair('ready',TJSONBool.Create(S.Ready)).AddPair('closeRequested',TJSONBool.Create(S.CloseRequested))
           .AddPair('closeRevision',TJSONNumber.Create(S.CloseRevision)).AddPair('filesRevision',TJSONNumber.Create(0)).AddPair('feedback',S.Feedback).AddPair('color',Doc.GetValue<string>('color'))
-          .AddPair('supportsPolicies',TJSONBool.Create(True)).AddPair('supportsPopup',TJSONBool.Create(True)).AddPair('popupExpanded',TJSONBool.Create(FStickyWindows.PopupExpanded(ID))).AddPair('windowWidth',TJSONNumber.Create(S.WindowWidth)).AddPair('windowHeight',TJSONNumber.Create(S.WindowHeight)).AddPair('policy',FStickyWindows.Store.Policy(ID)).AddPair('supportsCollapse',TJSONBool.Create(True)).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('borderless',TJSONBool.Create(True)).AddPair('topmost',TJSONBool.Create(Doc.GetValue<Boolean>('topmost'))).AddPair('sourceMailId',Doc.GetValue<string>('sourceMailId'))
+          .AddPair('supportsAppearance',TJSONBool.Create(True)).AddPair('opacity',TJSONNumber.Create(Doc.GetValue<Integer>('opacity',100))).AddPair('ghost',TJSONBool.Create(Doc.GetValue<Boolean>('ghost',False))).AddPair('supportsNativeImages',TJSONBool.Create(True)).AddPair('supportsPolicies',TJSONBool.Create(True)).AddPair('supportsPopup',TJSONBool.Create(True)).AddPair('popupExpanded',TJSONBool.Create(FStickyWindows.PopupExpanded(ID))).AddPair('windowWidth',TJSONNumber.Create(S.WindowWidth)).AddPair('windowHeight',TJSONNumber.Create(S.WindowHeight)).AddPair('policy',FStickyWindows.Store.Policy(ID)).AddPair('supportsCollapse',TJSONBool.Create(True)).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('borderless',TJSONBool.Create(True)).AddPair('topmost',TJSONBool.Create(Doc.GetValue<Boolean>('topmost'))).AddPair('sourceMailId',Doc.GetValue<string>('sourceMailId'))
           .AddPair('identity',TJSONObject.Create.AddPair('mailNotesId',ID).AddPair('messageId','sticky:'+ID).AddPair('itemId','').AddPair('conversationId','')
             .AddPair('subject',Doc.GetValue<string>('title')).AddPair('senderName','').AddPair('senderAddress','').AddPair('mailDate',Doc.GetValue<string>('createdUtc')).AddPair('mailboxAddress',Doc.GetValue<string>('sourceMailbox')));
         SendJson(AResponseInfo,Response.ToJSON);Exit;
       end;
+      if SameText(Path,'/sticky/image-picker') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.PickImage(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       if SameText(Path,'/sticky/ready') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Ready(ID,Token);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       if (SameText(Path,'/sticky/mail') or SameText(Path,'/sticky/mail-link')) and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.QueueMail(ID,P('url'));SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       if SameText(Path,'/sticky/options') and SameText(ARequestInfo.Command,'POST') then begin
         Color:=P('color');var Top:=-1;if P('topmost')<>'' then begin if (P('topmost')<>'0') and (P('topmost')<>'1') then raise Exception.Create('Ungueltige Fensteroption.');Top:=StrToInt(P('topmost'));end;
-        FStickyWindows.Store.Options(ID,Color,Top,-1);FStickyWindows.Apply(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;
+        var Opacity:=-1;var Ghost:=-1;
+        if P('opacity')<>'' then begin if not TryStrToInt(P('opacity'),Opacity) or (Opacity<10) or (Opacity>100) or (Opacity mod 10<>0) then raise Exception.Create('Ungueltige Deckkraft.');end;
+        if P('ghost')<>'' then begin if (P('ghost')<>'0') and (P('ghost')<>'1') then raise Exception.Create('Ungueltiger Ghostmode.');Ghost:=StrToInt(P('ghost'));end;
+        FStickyWindows.Store.Options(ID,Color,Top,-1,Opacity,Ghost);FStickyWindows.Apply(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;
       end;
       if SameText(Path,'/sticky/delete') and SameText(ARequestInfo.Command,'POST') then begin
         if ID='manager' then FStickyWindows.Remove(P('noteId')) else FStickyWindows.Remove(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;

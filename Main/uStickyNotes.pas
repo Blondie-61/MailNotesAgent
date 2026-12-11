@@ -1,4 +1,4 @@
-unit uStickyNotes;
+﻿unit uStickyNotes;
 interface
 uses System.SysUtils,System.Classes,System.JSON,System.Generics.Collections,uNote,uDatabase,uStickyPolicy;
 type
@@ -25,7 +25,7 @@ type
     procedure SetReminder(const ID,UTC,Expected:string;CheckExpected:Boolean=True);
     function ClaimDue(const NowUTC:string):TArray<TStickyReminder>;
     procedure RetryReminder(const ID,Expected:string);
-    procedure Options(const ID,Color:string;Topmost,Visible:Integer);
+    procedure Options(const ID,Color:string;Topmost,Visible:Integer;Opacity:Integer=-1;Ghost:Integer=-1);
     procedure Collapse(const ID:string;Collapsed:Boolean;HeaderHeight,X,Y,Width,Height:Integer;TopAnchored:Boolean);
     procedure Bounds(const ID:string;X,Y,Width,Height:Integer);
     function Image(const ID,ImageID:string):TNoteImage;
@@ -152,7 +152,7 @@ begin
       try
         Doc:=ReadDocument(ID);
         Result.AddElement(TJSONObject.Create.AddPair('id',ID).AddPair('title',Doc.GetValue<string>('title')).AddPair('color',Doc.GetValue<string>('color'))
-          .AddPair('policy',Policy(ID)).AddPair('closedUtc',Doc.GetValue<string>('closedUtc','')).AddPair('visible',TJSONBool.Create(Doc.GetValue<Boolean>('visible'))).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('preview',Copy(Doc.GetValue<string>('content'),1,160)));
+          .AddPair('ghost',TJSONBool.Create(Doc.GetValue<Boolean>('ghost',False))).AddPair('opacity',TJSONNumber.Create(Doc.GetValue<Integer>('opacity',100))).AddPair('policy',Policy(ID)).AddPair('closedUtc',Doc.GetValue<string>('closedUtc','')).AddPair('visible',TJSONBool.Create(Doc.GetValue<Boolean>('visible'))).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('preview',Copy(Doc.GetValue<string>('content'),1,160)));
       except
         Result.AddElement(TJSONObject.Create.AddPair('id',ID).AddPair('title','Haftnotiz kann nicht gelesen werden').AddPair('color','gray').AddPair('visible',TJSONBool.Create(False)).AddPair('preview','Die Datei ist beschaedigt. Andere Haftnotizen bleiben verfuegbar.'));
       end;
@@ -239,12 +239,16 @@ begin
     end;
   finally D.Free;end;finally TMonitor.Exit(FLock);end;
 end;
-procedure TStickyNotes.Options(const ID,Color:string;Topmost,Visible:Integer);
+procedure TStickyNotes.Options(const ID,Color:string;Topmost,Visible,Opacity,Ghost:Integer);
 var Doc:TJSONObject;
 begin
   if (Color<>'') and not ValidColor(Color) then raise Exception.Create('Ungueltige Hintergrundfarbe.');
+  if (Opacity<>-1) and ((Opacity<10) or (Opacity>100) or (Opacity mod 10<>0)) then raise Exception.Create('Deckkraft muss 10 bis 100 Prozent in Zehnerschritten sein.');
+  if (Ghost<>-1) and (Ghost<>0) and (Ghost<>1) then raise Exception.Create('Ungueltiger Ghostmode.');
   TMonitor.Enter(FLock);try Doc:=ReadDocument(ID);try
     if Color<>'' then SetValue(Doc,'color',TJSONString.Create(Color));
+    if Opacity>=0 then SetValue(Doc,'opacity',TJSONNumber.Create(Opacity));
+    if Ghost>=0 then SetValue(Doc,'ghost',TJSONBool.Create(Ghost=1));
     if Topmost>=0 then SetValue(Doc,'topmost',TJSONBool.Create(Topmost=1));
     if (Visible=0) and Doc.GetValue<Boolean>('visible') then SetValue(Doc,'closedUtc',TJSONString.Create(Stamp));
     if Visible>=0 then SetValue(Doc,'visible',TJSONBool.Create(Visible=1));
