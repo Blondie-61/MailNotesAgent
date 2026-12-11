@@ -26,7 +26,7 @@ uses
   OpenSSLAPI,
 {$ENDIF}
 
-  uDatabase, uStickyWindows, uStickyNotes, uNoteHistory, uNoteEditorWindow, uNoteEditorSession, uNoteLockSettings, uIconAppearance,
+  uDatabase, uStickyPolicy,uStickyWindows, uStickyNotes, uNoteHistory, uNoteEditorWindow, uNoteEditorSession, uNoteLockSettings, uIconAppearance,
   uNote,
   uLinkBuffer,
   uRepairQueue,
@@ -127,13 +127,15 @@ type
 {$IF Defined(MAILNOTES_EDITOR_UI_TEST)}
     procedure CaptureEditorPreview(const FileName:string);
 {$ENDIF}
-    {$IF Defined(MAILNOTES_STICKY_TEST)}function StickySnapshotForTest(const ID:string):TEditorSnapshot;function StickyFrameForTest(const ID:string):Boolean;procedure CaptureStickyForTest(const ID,FileName:string);{$ENDIF}
+    {$IF Defined(MAILNOTES_STICKY_TEST)}procedure StickyContextForTest(Value:TJSONObject);procedure StickyTickForTest;function StickyVisibleForTest(const ID:string):Boolean;function StickyFocusedForTest(const ID:string):Boolean;function StickySpacesForTest(const ID:string):Boolean;procedure ResizeStickyForTest(const ID:string;Width,Height:Integer);function StickyStoredForTest(const ID:string):TJSONObject;function StickySnapshotForTest(const ID:string):TEditorSnapshot;function StickyFrameForTest(const ID:string):Boolean;procedure CaptureStickyForTest(const ID,FileName:string);{$ENDIF}
     constructor Create(ADatabase: TDatabase);
     destructor Destroy; override;
 
+    procedure SetStickyReminderNotifier(const Notify:TProc<Integer>);
     procedure OpenStickyManager;
     function StickyNotesList:TJSONArray;
     procedure OpenStickyNote(const ID:string);
+    procedure ToggleStickyNote(const ID:string);
     procedure NotifyDueReminders(const Notify: TProc<Integer>);
     procedure Start;
     procedure Stop;
@@ -160,6 +162,8 @@ uses
 procedure THttpServer.CaptureEditorPreview(const FileName:string);
 begin FEditorWindow.CapturePreview(FileName);end;
 {$ENDIF}
+procedure THttpServer.SetStickyReminderNotifier(const Notify:TProc<Integer>);
+begin FStickyWindows.SetReminderNotifier(Notify);end;
 procedure THttpServer.NotifyDueReminders(const Notify: TProc<Integer>);
 begin
   TMonitor.Enter(FDatabaseLock);
@@ -171,6 +175,13 @@ begin
 end;
 
 {$IF Defined(MAILNOTES_STICKY_TEST)}
+procedure THttpServer.StickyContextForTest(Value:TJSONObject);begin FStickyWindows.TestContext(Value);end;
+procedure THttpServer.StickyTickForTest;begin FStickyWindows.Tick;end;
+procedure THttpServer.ResizeStickyForTest(const ID:string;Width,Height:Integer);begin FStickyWindows.TestResize(ID,Width,Height);end;
+function THttpServer.StickyStoredForTest(const ID:string):TJSONObject;begin Result:=FStickyWindows.Store.Get(ID);end;
+function THttpServer.StickySpacesForTest(const ID:string):Boolean;begin Result:=FStickyWindows.TestContextSpaces(ID);end;
+function THttpServer.StickyFocusedForTest(const ID:string):Boolean;begin Result:=FStickyWindows.TestForeground(ID);end;
+function THttpServer.StickyVisibleForTest(const ID:string):Boolean;begin Result:=FStickyWindows.TestVisible(ID);end;
 function THttpServer.StickyFrameForTest(const ID:string):Boolean;
 begin Result:=FStickyWindows.TestFrame(ID);end;
 procedure THttpServer.CaptureStickyForTest(const ID,FileName:string);
@@ -797,7 +808,7 @@ begin
     AResponseInfo,
     '{' +
     '"name":"MailNotesAgent",' +
-    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true,"noteVersions":true,"iconAppearance":true,"noteLock":true,"noteAutoLock":true,"nativeEditor":true,"stickyNotes":true,"stickyFileLinks":true,"stickyDirectCopy":true},' +
+    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true,"noteVersions":true,"iconAppearance":true,"noteLock":true,"noteAutoLock":true,"nativeEditor":true,"stickyNotes":true,"stickyFileLinks":true,"stickyDirectCopy":true,"stickyPolicies":true,"stickyWindowPicker":true,"stickyCompactWindows":true,"stickyAccessProbe":true,"stickyContextWindowFix":true,"stickyMenuToggle":true,"stickyManagerActiveSpace":true,"stickySnoozeHides":true,"stickyScheduledReminderHides":true},' +
     '"debugEnabled":' + LowerCase(BoolToStr(TMNDiagnostics.DebugEnabled, True)) + ',' +
     '"version":"' + JsonEscape(TAppInfo.Version) + '",' +
     '"platform":"' + JsonEscape(TAppInfo.PlatformName) + '",' +
@@ -1087,9 +1098,11 @@ begin
 end;
 
 function THttpServer.StickyNotesList:TJSONArray;
-begin Result:=FStickyWindows.Store.List;end;
+begin Result:=FStickyWindows.List;end;
 procedure THttpServer.OpenStickyNote(const ID:string);
 begin FStickyWindows.Open(ID);end;
+procedure THttpServer.ToggleStickyNote(const ID:string);
+begin FStickyWindows.Toggle(ID);end;
 procedure THttpServer.OpenStickyManager;
 begin FStickyWindows.Open('manager');end;
 procedure THttpServer.HandleSticky(ARequestInfo:TIdHTTPRequestInfo;AResponseInfo:TIdHTTPResponseInfo);
@@ -1125,8 +1138,17 @@ begin
         try ID:=FStickyWindows.Store.CopyNote(N,Images,P('color'),FileLinks);finally N.Free;end;
         FStickyWindows.Open(ID);SendJson(AResponseInfo,'{"ok":true,"id":"'+JsonEscape(ID)+'"}');Exit;
       end;
+      if SameText(Path,'/sticky/access-state') and SameText(ARequestInfo.Command,'GET') then begin
+        var Env:=FStickyWindows.ContextInfo(True);
+        try
+          Response:=TJSONObject.Create.AddPair('trusted',TJSONBool.Create(Env.GetValue<Boolean>('titleAccess',False)))
+            .AddPair('ready',TJSONBool.Create(Env.GetValue<Boolean>('windowsReady',False))).AddPair('sampledAt',Env.GetValue<string>('sampledAt',''))
+            .AddPair('windowCount',TJSONNumber.Create(Env.GetValue<TJSONArray>('windows').Count));
+          SendJson(AResponseInfo,Response.ToJSON);
+        finally Env.Free;end;Exit;
+      end;
       if SameText(Path,'/sticky/list') and SameText(ARequestInfo.Command,'GET') then begin
-        Value:=FStickyWindows.Store.List;try SendJson(AResponseInfo,'{"notes":'+Value.ToJSON+'}');finally Value.Free;end;Exit;
+        Value:=FStickyWindows.List;try SendJson(AResponseInfo,'{"notes":'+Value.ToJSON+'}');finally Value.Free;end;Exit;
       end;
       if SameText(Path,'/sticky/manage') and SameText(ARequestInfo.Command,'POST') then begin OpenStickyManager;SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       if SameText(Path,'/sticky/open') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Open(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
@@ -1134,6 +1156,46 @@ begin
       if ID='' then raise Exception.Create('Haftnotiz fehlt.');
       if SameText(Path,'/sticky/close') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Hide(ID,Token);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       NeedSession;
+      if SameText(Path,'/sticky/popup') and SameText(ARequestInfo.Command,'POST') then begin
+        if (P('expanded')<>'0') and (P('expanded')<>'1') then raise Exception.Create('Ungueltige Fensteroption.');
+        FStickyWindows.Popup(ID,Token,P('expanded')='1');SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
+      if SameText(Path,'/sticky/context/windows') then begin
+        if not SameText(ARequestInfo.Command,'GET') then begin SendJson(AResponseInfo,'{"error":"method_not_allowed"}',405);Exit;end;
+        Response:=FStickyWindows.ContextInfo(True);SendJson(AResponseInfo,Response.ToJSON);Exit;
+      end;
+      if SameText(Path,'/sticky/context/apps') or SameText(Path,'/sticky/context/access') then begin
+        if SameText(Path,'/sticky/context/access') then begin
+          if not SameText(ARequestInfo.Command,'POST') then begin SendJson(AResponseInfo,'{"error":"method_not_allowed"}',405);Exit;end;
+          FStickyWindows.RequestContextAccess;
+        end;
+        Response:=FStickyWindows.ContextInfo;Response.RemovePair('windows').Free;Response.RemovePair('activeTitle').Free;SendJson(AResponseInfo,Response.ToJSON);Exit;
+      end;
+      if SameText(Path,'/sticky/policy') or SameText(Path,'/sticky/context') or SameText(Path,'/sticky/reminder') then begin
+        var Target:=ID;if ID='manager' then Target:=P('noteId');
+        if SameText(Path,'/sticky/context') and SameText(ARequestInfo.Command,'POST') then begin
+          Payload:=TJSONObject.ParseJSONValue(P('context')) as TJSONObject;
+          if Payload=nil then raise Exception.Create('Ungueltige Kontextbedingung.');
+          var Env:=FStickyWindows.ContextInfo;
+          try if Payload.GetValue<Boolean>('enabled',False) and ((Payload.GetValue<string>('titleContains','')<>'') or (Payload.GetValue<TJSONArray>('targets',nil)<>nil)) and not Env.GetValue<Boolean>('titleAccess',False) then
+            raise Exception.Create('Fenstertitel benoetigen die Freigabe fuer Bedienungshilfen.');finally Env.Free;end;
+          FStickyWindows.Store.SetContext(Target,Payload);FStickyWindows.Apply(Target);
+        end else if SameText(Path,'/sticky/reminder') and SameText(ARequestInfo.Command,'POST') then begin
+          var UTC:=P('reminderUtc');
+          if P('minutes')<>'' then begin
+            var Minutes:=StrToInt(P('minutes'));var Valid:=False;for var PresetMinute in TStickyPolicy.SnoozeMinutes do if PresetMinute=Minutes then Valid:=True;
+            if not Valid then raise Exception.Create('Die Schlummerdauer ist nicht mehr als Vorgabe konfiguriert.');
+            UTC:=DateToISO8601(IncMinute(TTimeZone.Local.ToUniversalTime(Now),Minutes),True);
+          end;
+          FStickyWindows.Store.SetReminder(Target,UTC,P('expected'),True);
+          var ReminderDate:TDateTime;
+          if (UTC<>'') and TryISO8601ToDate(UTC,ReminderDate,True) and
+             (ReminderDate>TTimeZone.Local.ToUniversalTime(Now)) then FStickyWindows.RequestHide(Target);
+        end else if not (SameText(Path,'/sticky/policy') and SameText(ARequestInfo.Command,'GET')) then begin SendJson(AResponseInfo,'{"error":"method_not_allowed"}',405);Exit;end;
+        Response:=FStickyWindows.Store.Policy(Target);var Presets:=TJSONArray.Create;
+        for var M in TStickyPolicy.SnoozeMinutes do Presets.Add(M);Response.AddPair('snoozeMinutes',Presets);
+        SendJson(AResponseInfo,Response.ToJSON);Exit;
+      end;
       if SameText(Path,'/sticky/collapse') and SameText(ARequestInfo.Command,'POST') then begin
         if (P('collapsed')<>'0') and (P('collapsed')<>'1') then raise Exception.Create('Ungueltiger Fensterzustand.');
         FStickyWindows.Collapse(ID,Token,P('collapsed')='1',StrToInt(P('height')));SendJson(AResponseInfo,'{"ok":true}');Exit;
@@ -1178,7 +1240,7 @@ begin
         Doc:=FStickyWindows.Store.Get(ID);
         Response:=TJSONObject.Create.AddPair('state',S.State).AddPair('ready',TJSONBool.Create(S.Ready)).AddPair('closeRequested',TJSONBool.Create(S.CloseRequested))
           .AddPair('closeRevision',TJSONNumber.Create(S.CloseRevision)).AddPair('filesRevision',TJSONNumber.Create(0)).AddPair('feedback',S.Feedback).AddPair('color',Doc.GetValue<string>('color'))
-          .AddPair('supportsCollapse',TJSONBool.Create(True)).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('borderless',TJSONBool.Create(True)).AddPair('topmost',TJSONBool.Create(Doc.GetValue<Boolean>('topmost'))).AddPair('sourceMailId',Doc.GetValue<string>('sourceMailId'))
+          .AddPair('supportsPolicies',TJSONBool.Create(True)).AddPair('supportsPopup',TJSONBool.Create(True)).AddPair('popupExpanded',TJSONBool.Create(FStickyWindows.PopupExpanded(ID))).AddPair('windowWidth',TJSONNumber.Create(S.WindowWidth)).AddPair('windowHeight',TJSONNumber.Create(S.WindowHeight)).AddPair('policy',FStickyWindows.Store.Policy(ID)).AddPair('supportsCollapse',TJSONBool.Create(True)).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('borderless',TJSONBool.Create(True)).AddPair('topmost',TJSONBool.Create(Doc.GetValue<Boolean>('topmost'))).AddPair('sourceMailId',Doc.GetValue<string>('sourceMailId'))
           .AddPair('identity',TJSONObject.Create.AddPair('mailNotesId',ID).AddPair('messageId','sticky:'+ID).AddPair('itemId','').AddPair('conversationId','')
             .AddPair('subject',Doc.GetValue<string>('title')).AddPair('senderName','').AddPair('senderAddress','').AddPair('mailDate',Doc.GetValue<string>('createdUtc')).AddPair('mailboxAddress',Doc.GetValue<string>('sourceMailbox')));
         SendJson(AResponseInfo,Response.ToJSON);Exit;

@@ -192,12 +192,13 @@ type
     function StatusText: string;
 {$ENDIF}
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
+    procedure ShowNotification(const Text:string);
     procedure RefreshStickyMenu;
     procedure RefreshAppearance;
 {$ENDIF}
   public
 {$IF Defined(MAILNOTES_STICKY_TEST)}
-    class function TestStickyMenu(Server:THttpServer;const ID:string):Boolean;static;
+    class function TestStickyMenu(Server:THttpServer;const ID:string;WasVisible:Boolean=False):Boolean;static;
 {$ENDIF}
 {$IF Defined(MSWINDOWS)}
     class procedure RequestRunningInstanceShutdown; static;
@@ -209,6 +210,7 @@ type
 {$ENDIF}
     destructor Destroy; override;
 
+    procedure ShowStickyReminderNotification(const Count:Integer);
     procedure ShowReminderNotification(const Count: Integer);
     procedure SetState(const State: TTrayState);
     procedure Run;
@@ -250,6 +252,18 @@ type
   end;
   TStickyMenuDelegateTarget = class(TOCGenericImport<NSMenuClass,IStickyMenuDelegateTarget>) end;
 {$ENDIF}
+{$IFDEF MACOS}
+function MacAgentAppPath:string;
+var Bundle:NSBundle;Path:string;
+begin
+  Result:=TAppPaths.AgentFile;
+  Bundle:=TNSBundle.Wrap(TNSBundle.OCClass.mainBundle);
+  if Bundle<>nil then begin
+    Path:=NSStrToStr(Bundle.bundlePath);
+    if SameText(TPath.GetExtension(Path),'.app') then Result:=Path;
+  end;
+end;
+{$ENDIF}
 const MENU_STICKY_NOTES = 1038;
 
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
@@ -270,13 +284,14 @@ begin
     end else for var Note in Notes do begin
       Caption:=Note.GetValue<string>('title');if Caption='' then Caption:='Haftnotiz';if Length(Caption)>80 then Caption:=Copy(Caption,1,77)+'...';
       ID:=Note.GetValue<string>('id');
+      if Note.GetValue<Boolean>('visible',False) and not Note.GetValue<Boolean>('displayed',False) then Caption:=Caption+' (Wartet auf Fenster)';
 {$IFDEF MSWINDOWS}
-      if Length(FStickyMenuIDs)>=5000 then Break;Flags:=MF_STRING;if Note.GetValue<Boolean>('visible') then Flags:=Flags or MF_CHECKED;
+      if Length(FStickyMenuIDs)>=5000 then Break;Flags:=MF_STRING;if Note.GetValue<Boolean>('visible',False) then Flags:=Flags or MF_CHECKED;
       AppendMenu(FStickyMenu,Flags,30000+Length(FStickyMenuIDs),PChar(Caption));FStickyMenuIDs:=FStickyMenuIDs+[ID];
 {$ELSE}
       Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr(Caption),sel_getUid('showStickyNote:'),StrToNSStr('')));
       Item.setTarget(FMenuHandler.GetObjectID);Item.setRepresentedObject((StrToNSStr(ID) as ILocalObject).GetObjectID);
-      if Note.GetValue<Boolean>('visible') then Item.setState(1) else Item.setState(0);
+      if Note.GetValue<Boolean>('visible',False) then Item.setState(1) else Item.setState(0);
       FStickyMenu.addItem(Item);Item.release;
 {$ENDIF}
     end;
@@ -293,7 +308,7 @@ end;
 {$ENDIF}
 
 {$IF Defined(MAILNOTES_STICKY_TEST)}
-class function TTrayIcon.TestStickyMenu(Server:THttpServer;const ID:string):Boolean;
+class function TTrayIcon.TestStickyMenu(Server:THttpServer;const ID:string;WasVisible:Boolean):Boolean;
 var Tray:TTrayIcon;
 begin
   // Isolated menu only: no status item, update check, scheduler or production settings.
@@ -303,7 +318,7 @@ begin
     Tray.FStickyMenu:=CreatePopupMenu;
     Tray.RefreshStickyMenu;
     Result:=(Length(Tray.FStickyMenuIDs)=1) and (Tray.FStickyMenuIDs[0]=ID) and
-      ((GetMenuState(Tray.FStickyMenu,0,MF_BYPOSITION) and MF_CHECKED)=0);
+      (((GetMenuState(Tray.FStickyMenu,0,MF_BYPOSITION) and MF_CHECKED)<>0)=WasVisible);
     if Result then Tray.ExecuteMenuCommand(30000);
 {$ELSE}
     Tray.FMenuHandler:=TMacMenuHandler.Create(Tray);
@@ -313,7 +328,7 @@ begin
     Tray.FMenuHandler.menuWillOpen(Tray.FStickyMenu);
     Result:=(Tray.FStickyMenu.numberOfItems=3) and
       (NSStrToStr(TNSString.Wrap(Tray.FStickyMenu.itemAtIndex(0).representedObject))=ID) and
-      (Tray.FStickyMenu.itemAtIndex(0).state=0);
+      ((Tray.FStickyMenu.itemAtIndex(0).state<>0)=WasVisible);
     if Result then Tray.FStickyMenu.performActionForItemAtIndex(0);
 {$ENDIF}
   finally
@@ -338,17 +353,19 @@ end;
 {$ENDIF}
 
 procedure TTrayIcon.ShowReminderNotification(const Count: Integer);
-var
-  Text: string;
-{$IF Defined(MSWINDOWS)}
-  Data: TNotifyIconData;
-{$ELSEIF Defined(MACOS)}
-  Notification: NSUserNotification;
-  Pool: NSAutoreleasePool;
-{$ENDIF}
 begin
-  Text := IntToStr(Count) + ' Wiedervorlagen sind f' + WideChar($00E4) + 'llig.';
-  if Count = 1 then Text := 'Eine Wiedervorlage ist f' + WideChar($00E4) + 'llig.';
+  if Count=1 then ShowNotification('Eine Wiedervorlage ist f'+WideChar($00E4)+'llig.')
+  else ShowNotification(IntToStr(Count)+' Wiedervorlagen sind f'+WideChar($00E4)+'llig.');
+end;
+procedure TTrayIcon.ShowStickyReminderNotification(const Count:Integer);
+begin
+  if Count=1 then ShowNotification('Eine Desktop-Notiz erinnert Dich.')
+  else ShowNotification(IntToStr(Count)+' Desktop-Notizen erinnern Dich.');
+end;
+procedure TTrayIcon.ShowNotification(const Text:string);
+{$IF Defined(MSWINDOWS)}var Data:TNotifyIconData;
+{$ELSEIF Defined(MACOS)}var Notification:NSUserNotification;Pool:NSAutoreleasePool;{$ENDIF}
+begin
 {$IF Defined(MSWINDOWS)}
   FillChar(Data, SizeOf(Data), 0);
   Data.cbSize := SizeOf(Data);
@@ -442,6 +459,7 @@ begin
 //  FBackupScheduler := TBackupScheduler.Create(FHttpServer);
   FBackupScheduler := TBackupScheduler.Create(FHttpServer);
   FBackupScheduler.Start;
+  FHttpServer.SetStickyReminderNotifier(procedure(Count:Integer) begin ShowStickyReminderNotification(Count);end);
   FReminderScheduler := TReminderScheduler.Create(FHttpServer,
     procedure(Count: Integer)
     begin
@@ -459,6 +477,7 @@ end;
 
 destructor TTrayIcon.Destroy;
 begin
+  if FHttpServer<>nil then FHttpServer.SetStickyReminderNotifier(nil);
   if FWindowHandle <> 0 then KillTimer(FWindowHandle, TIMER_APPEARANCE);
   FReminderScheduler.Free;
   if FBackupScheduler <> nil then
@@ -764,7 +783,7 @@ end;
 procedure TTrayIcon.ExecuteMenuCommand(const CommandID: NativeUInt);
 begin
   if (CommandID>=30000) and (CommandID<30000+NativeUInt(Length(FStickyMenuIDs))) then begin
-    try FHttpServer.OpenStickyNote(FStickyMenuIDs[CommandID-30000]);except on E:Exception do TMNDiagnostics.Error('StickyMenu',E.Message);end;Exit;
+    try FHttpServer.ToggleStickyNote(FStickyMenuIDs[CommandID-30000]);except on E:Exception do TMNDiagnostics.Error('StickyMenu',E.Message);end;Exit;
   end;
   case CommandID of
     MENU_STICKY_NOTES:
@@ -1597,7 +1616,7 @@ var Item:NSMenuItem;ID:string;
 begin
   if (FOwner=nil) or (FOwner.FHttpServer=nil) or (sender=nil) then Exit;
   try Item:=TNSMenuItem.Wrap(sender);if Item.representedObject=nil then Exit;
-    ID:=NSStrToStr(TNSString.Wrap(Item.representedObject));FOwner.FHttpServer.OpenStickyNote(ID);
+    ID:=NSStrToStr(TNSString.Wrap(Item.representedObject));FOwner.FHttpServer.ToggleStickyNote(ID);
   except on E:Exception do FOwner.ShowMacMessage('Haftnotiz kann nicht geoeffnet werden',E.Message);end;
 end;
 procedure TMacMenuHandler.showStickyNotes;
@@ -1747,6 +1766,7 @@ begin
   if FAppearanceTimer <> nil then FAppearanceTimer.retain;
   FBackupScheduler := TBackupScheduler.Create(FHttpServer);
   FBackupScheduler.Start;
+  FHttpServer.SetStickyReminderNotifier(procedure(Count:Integer) begin ShowStickyReminderNotification(Count);end);
   FReminderScheduler := TReminderScheduler.Create(FHttpServer,
     procedure(Count: Integer)
     begin
@@ -1758,6 +1778,7 @@ end;
 
 destructor TTrayIcon.Destroy;
 begin
+  if FHttpServer<>nil then FHttpServer.SetStickyReminderNotifier(nil);
   if FAppearanceTimer <> nil then
   begin FAppearanceTimer.invalidate;FAppearanceTimer.release;FAppearanceTimer := nil;end;
   FReminderScheduler.Free;
@@ -2052,6 +2073,7 @@ var
       TNSButton.Alloc.initWithFrame(MakeNSRect(X, Y, W, H))
     );
     Result.setTitle(StrToNSStr(Text));
+    Result.setToolTip(StrToNSStr(Text));
     Result.setBordered(False);
     Result.setFocusRingType(NSFocusRingTypeNone);
     Result.setAlignment(NSLeftTextAlignment);
@@ -2116,7 +2138,7 @@ begin
     AgentLabel.release;
 
     AgentLink := NewLink(
-      TAppPaths.AgentFile,
+      MacAgentAppPath,
       'revealAgentInFinder',
       20, 253, 580, 26
     );
@@ -2207,7 +2229,7 @@ var
 begin
   Workspace := TNSWorkspace.Wrap(TNSWorkspace.OCClass.sharedWorkspace);
   Workspace.selectFile(
-    StrToNSStr(TAppPaths.AgentFile),
+    StrToNSStr(MacAgentAppPath),
     StrToNSStr('')
   );
 end;
@@ -2685,6 +2707,7 @@ end;
 
 destructor TTrayIcon.Destroy;
 begin
+  if FHttpServer<>nil then FHttpServer.SetStickyReminderNotifier(nil);
   FReminderScheduler.Free;
   inherited;
 end;

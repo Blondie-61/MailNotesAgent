@@ -1,6 +1,6 @@
 unit uStickyNotes;
 interface
-uses System.SysUtils,System.Classes,System.JSON,System.Generics.Collections,uNote,uDatabase;
+uses System.SysUtils,System.Classes,System.JSON,System.Generics.Collections,uNote,uDatabase,uStickyPolicy;
 type
   EStickyConflict=class(Exception);
   TStickyNotes=class
@@ -20,6 +20,11 @@ type
     function Get(const ID:string):TJSONObject;
     function List:TJSONArray;
     function Save(const ID:string;Payload:TJSONObject):TJSONObject;
+    function Policy(const ID:string):TJSONObject;
+    procedure SetContext(const ID:string;Rule:TJSONObject);
+    procedure SetReminder(const ID,UTC,Expected:string;CheckExpected:Boolean=True);
+    function ClaimDue(const NowUTC:string):TArray<TStickyReminder>;
+    procedure RetryReminder(const ID,Expected:string);
     procedure Options(const ID,Color:string;Topmost,Visible:Integer);
     procedure Collapse(const ID:string;Collapsed:Boolean;HeaderHeight,X,Y,Width,Height:Integer;TopAnchored:Boolean);
     procedure Bounds(const ID:string;X,Y,Width,Height:Integer);
@@ -30,7 +35,7 @@ type
     property Root:string read FRoot;
   end;
 implementation
-uses System.StrUtils,System.IOUtils,System.DateUtils,System.RegularExpressions,System.NetEncoding,
+uses uDiagnostics,System.StrUtils,System.IOUtils,System.DateUtils,System.RegularExpressions,System.NetEncoding,
 {$IFDEF MSWINDOWS}Winapi.Windows{$ELSE}Posix.Stdio{$ENDIF};
 function NewID:string;
 begin Result:=LowerCase(TGUID.NewGuid.ToString).Replace('{','').Replace('}','');end;
@@ -147,7 +152,7 @@ begin
       try
         Doc:=ReadDocument(ID);
         Result.AddElement(TJSONObject.Create.AddPair('id',ID).AddPair('title',Doc.GetValue<string>('title')).AddPair('color',Doc.GetValue<string>('color'))
-          .AddPair('closedUtc',Doc.GetValue<string>('closedUtc','')).AddPair('visible',TJSONBool.Create(Doc.GetValue<Boolean>('visible'))).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('preview',Copy(Doc.GetValue<string>('content'),1,160)));
+          .AddPair('policy',Policy(ID)).AddPair('closedUtc',Doc.GetValue<string>('closedUtc','')).AddPair('visible',TJSONBool.Create(Doc.GetValue<Boolean>('visible'))).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('preview',Copy(Doc.GetValue<string>('content'),1,160)));
       except
         Result.AddElement(TJSONObject.Create.AddPair('id',ID).AddPair('title','Haftnotiz kann nicht gelesen werden').AddPair('color','gray').AddPair('visible',TJSONBool.Create(False)).AddPair('preview','Die Datei ist beschaedigt. Andere Haftnotizen bleiben verfuegbar.'));
       end;
@@ -182,6 +187,58 @@ begin
     finally Doc.Free;end;
   finally TMonitor.Exit(FLock);end;
 end;
+function TStickyNotes.Policy(const ID:string):TJSONObject;
+var D:TJSONObject;R:TJSONValue;
+begin
+  D:=Get(ID);try
+    R:=D.GetValue('context');if R=nil then R:=TJSONObject.Create.AddPair('enabled',TJSONBool.Create(False)).AddPair('foregroundOnly',TJSONBool.Create(True)) else R:=R.Clone as TJSONValue;
+    Result:=TJSONObject.Create.AddPair('context',R).AddPair('reminderUtc',D.GetValue<string>('reminderUtc',''))
+      .AddPair('reminderNotifiedUtc',D.GetValue<string>('reminderNotifiedUtc',''));
+  finally D.Free;end;
+end;
+procedure TStickyNotes.SetContext(const ID:string;Rule:TJSONObject);
+var D,C:TJSONObject;
+begin
+  C:=TStickyPolicy.NormalizeContext(Rule);
+  try TMonitor.Enter(FLock);try D:=ReadDocument(ID);try SetValue(D,'context',C);C:=nil;WriteDocument(ID,D);finally D.Free;end;finally TMonitor.Exit(FLock);end;finally C.Free;end;
+end;
+procedure TStickyNotes.SetReminder(const ID,UTC,Expected:string;CheckExpected:Boolean);
+var D:TJSONObject;Value:string;
+begin
+  Value:=TStickyPolicy.NormalizeUTC(UTC);TMonitor.Enter(FLock);
+  try D:=ReadDocument(ID);try
+    if CheckExpected and (D.GetValue<string>('reminderUtc','')<>Expected) then raise EStickyConflict.Create('Die Erinnerung wurde inzwischen geaendert. Bitte erneut oeffnen.');
+    SetValue(D,'reminderUtc',TJSONString.Create(Value));SetValue(D,'reminderNotifiedUtc',TJSONString.Create(''));WriteDocument(ID,D);
+  finally D.Free;end;finally TMonitor.Exit(FLock);end;
+end;
+function TStickyNotes.ClaimDue(const NowUTC:string):TArray<TStickyReminder>;
+var Current,Due:TDateTime;D:TJSONObject;R:TStickyReminder;Found:TList<TStickyReminder>;
+begin
+  Result:=nil;if not TryISO8601ToDate(NowUTC,Current,True) then raise Exception.Create('Ungueltige aktuelle Zeit.');
+  Found:=TList<TStickyReminder>.Create;TMonitor.Enter(FLock);
+  try
+    for var P in TDirectory.GetDirectories(FRoot) do begin
+      R.ID:=ExtractFileName(P);if not ValidID(R.ID) then Continue;D:=nil;
+      try
+        try
+        D:=ReadDocument(R.ID);R.DueUTC:=D.GetValue<string>('reminderUtc','');
+        if (R.DueUTC='') or not TryISO8601ToDate(R.DueUTC,Due,True) or (Due>Current) or (D.GetValue<string>('reminderNotifiedUtc','')=R.DueUTC) then Continue;
+        R.Title:=D.GetValue<string>('title','Haftnotiz');SetValue(D,'reminderNotifiedUtc',TJSONString.Create(R.DueUTC));WriteDocument(R.ID,D);Found.Add(R);
+        except on E:Exception do TMNDiagnostics.Write(2,'StickyReminder',E.Message);end;
+      finally D.Free;end;
+    end;
+    Result:=Found.ToArray;
+  finally TMonitor.Exit(FLock);Found.Free;end;
+end;
+procedure TStickyNotes.RetryReminder(const ID,Expected:string);
+var D:TJSONObject;
+begin
+  TMonitor.Enter(FLock);try D:=ReadDocument(ID);try
+    if (D.GetValue<string>('reminderUtc','')=Expected) and (D.GetValue<string>('reminderNotifiedUtc','')=Expected) then begin
+      SetValue(D,'reminderNotifiedUtc',TJSONString.Create(''));WriteDocument(ID,D);
+    end;
+  finally D.Free;end;finally TMonitor.Exit(FLock);end;
+end;
 procedure TStickyNotes.Options(const ID,Color:string;Topmost,Visible:Integer);
 var Doc:TJSONObject;
 begin
@@ -197,11 +254,11 @@ end;
 procedure TStickyNotes.Collapse(const ID:string;Collapsed:Boolean;HeaderHeight,X,Y,Width,Height:Integer;TopAnchored:Boolean);
 var Doc:TJSONObject;NewHeight,Expanded:Integer;WasCollapsed:Boolean;
 begin
-  if (HeaderHeight<32) or (HeaderHeight>120) or (Width<300) or (Height<32) then raise Exception.Create('Ungueltige Haftnotizgroesse.');
+  if (HeaderHeight<32) or (HeaderHeight>120) or (Width<StickyMinWidth) or (Height<32) then raise Exception.Create('Ungueltige Haftnotizgroesse.');
   TMonitor.Enter(FLock);try Doc:=ReadDocument(ID);try
     WasCollapsed:=Doc.GetValue<Boolean>('collapsed',False);if WasCollapsed=Collapsed then Exit;
     if WasCollapsed then Expanded:=Doc.GetValue<Integer>('expandedHeight',480) else Expanded:=Height;
-    if Expanded<240 then Expanded:=240;
+    if Expanded<StickyMinHeight then Expanded:=StickyMinHeight;
     if Collapsed then NewHeight:=HeaderHeight else NewHeight:=Expanded;
     if TopAnchored then Y:=Y+Height-NewHeight;
     SetValue(Doc,'collapsed',TJSONBool.Create(Collapsed));SetValue(Doc,'expandedHeight',TJSONNumber.Create(Expanded));
@@ -212,9 +269,9 @@ end;
 procedure TStickyNotes.Bounds(const ID:string;X,Y,Width,Height:Integer);
 var Doc:TJSONObject;
 begin
-  if (Width<300) or (Height<32) or (Width>16000) or (Height>16000) then Exit;
+  if (Width<StickyMinWidth) or (Height<32) or (Width>16000) or (Height>16000) then Exit;
   TMonitor.Enter(FLock);try Doc:=ReadDocument(ID);try
-    if not Doc.GetValue<Boolean>('collapsed',False) and (Height<240) then Exit;
+    if not Doc.GetValue<Boolean>('collapsed',False) and (Height<StickyMinHeight) then Exit;
     if (Doc.GetValue<Integer>('x')=X) and (Doc.GetValue<Integer>('y')=Y) and (Doc.GetValue<Integer>('width')=Width) and (Doc.GetValue<Integer>('height')=Height) then Exit;
     SetValue(Doc,'x',TJSONNumber.Create(X));SetValue(Doc,'y',TJSONNumber.Create(Y));SetValue(Doc,'width',TJSONNumber.Create(Width));SetValue(Doc,'height',TJSONNumber.Create(Height));WriteDocument(ID,Doc);
   finally Doc.Free;end;finally TMonitor.Exit(FLock);end;

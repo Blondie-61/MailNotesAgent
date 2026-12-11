@@ -1,6 +1,6 @@
 unit uStickyWindows;
 interface
-uses System.SysUtils,System.Classes,System.JSON,System.Generics.Collections,uStickyNotes,uNoteEditorWindow,uNoteEditorSession,
+uses System.SysUtils,System.Classes,System.JSON,System.Generics.Collections,uStickyPolicy,uStickyContext,uStickyNotes,uNoteEditorWindow,uNoteEditorSession,
 {$IFDEF MSWINDOWS}Winapi.Windows,Winapi.Messages{$ELSE}System.TypInfo,Macapi.ObjectiveC,Macapi.Foundation{$ENDIF};
 type
   TStickyWindows=class;
@@ -8,14 +8,17 @@ type
   IStickyDispatcher=interface(NSObject)
     ['{81531C6C-F26A-4CDA-A26F-BB566E2FB168}']
     procedure processStickyCommands;cdecl;
+    procedure tickStickyNotes(Timer:NSTimer);cdecl;
   end;
   TStickyDispatcher=class(TOCLocal)
   protected function GetObjectiveCClass:PTypeInfo;override;
-  public Owner:TStickyWindows;procedure processStickyCommands;cdecl;end;
+  public Owner:TStickyWindows;procedure processStickyCommands;cdecl;procedure tickStickyNotes(Timer:NSTimer);cdecl;end;
 {$ENDIF}
   TStickyWindows=class
   private
     FStore:TStickyNotes;FLock:TObject;FWindows:TObjectDictionary<string,TNoteEditorWindow>;FCommands:TQueue<string>;FBaseURL:string;
+    FContext:TStickyContextMonitor;FNotify:TProc<Integer>;FPopupLayouts:TDictionary<string,TEditorSnapshot>;
+{$IFDEF MACOS}FPolicyTimer:NSTimer;{$ENDIF}
     FMailLink,FMailBox:string;FMailExpires:TDateTime;
 {$IFDEF MSWINDOWS}
     FHandle:HWND;procedure Dispatch(var M:TMessage);
@@ -23,20 +26,32 @@ type
     FDispatcher:TStickyDispatcher;
 {$ENDIF}
     procedure Enqueue(const Command:string);
-    procedure OpenNative(const ID:string;StoredBounds:Boolean=False);
+    procedure OpenNative(const ID:string;StoredBounds:Boolean=False;Activate:Boolean=True);
+    procedure PopupNative(const ID:string;Expanded:Boolean);
     procedure CollapseNative(const ID:string;Collapsed:Boolean;Height:Integer);
   public
     constructor Create(const Root,BaseURL:string);
     destructor Destroy;override;
+    function List:TJSONArray;
+{$IF Defined(MAILNOTES_STICKY_TEST)}procedure TestContext(Value:TJSONObject);function TestVisible(const ID:string):Boolean;function TestForeground(const ID:string):Boolean;function TestContextSpaces(const ID:string):Boolean;procedure TestResize(const ID:string;Width,Height:Integer);{$ENDIF}
+    procedure Tick;
+    function ContextInfo(Inventory:Boolean=False):TJSONObject;
+    function Allows(Policy,Environment:TJSONObject):Boolean;
+    procedure SetReminderNotifier(const Value:TProc<Integer>);
     procedure ProcessCommands;
     {$IF Defined(MAILNOTES_STICKY_TEST)}function TestSnapshot(const ID:string):TEditorSnapshot;function TestFrame(const ID:string):Boolean;procedure TestCapture(const ID,FileName:string);{$ENDIF}
     procedure Restore;
     procedure Open(const ID:string);
+    procedure Toggle(const ID:string);
+    procedure RequestHide(const ID:string);
     function Snapshot(const ID,Token:string):TEditorSnapshot;
     procedure Hide(const ID,Token:string);
     procedure Remove(const ID:string);
     procedure Apply(const ID:string);
+    procedure RequestContextAccess;
     procedure Drag(const ID:string);
+    procedure Popup(const ID,Token:string;Expanded:Boolean);
+    function PopupExpanded(const ID:string):Boolean;
     procedure Collapse(const ID,Token:string;Collapsed:Boolean;Height:Integer);
     procedure FlushLayout(const ID:string);
     procedure Ready(const ID,Token:string);
@@ -45,30 +60,35 @@ type
     property Store:TStickyNotes read FStore;
   end;
 implementation
-uses System.IOUtils,System.NetEncoding,uDiagnostics,
+uses System.DateUtils,System.IOUtils,System.NetEncoding,System.Math,uDiagnostics,
 {$IFDEF MACOS}Macapi.Helpers,Macapi.ObjCRuntime,{$ENDIF}System.StrUtils;
 {$IFDEF MACOS}var GDispatchers:TObjectList<TStickyDispatcher>;{$ENDIF}
 const DISPATCH_STICKY=1024+189;
 {$IFDEF MACOS}
 function TStickyDispatcher.GetObjectiveCClass:PTypeInfo;
 begin Result:=TypeInfo(IStickyDispatcher);end;
+procedure TStickyDispatcher.tickStickyNotes(Timer:NSTimer);
+begin if Owner<>nil then try Owner.Tick;except on E:Exception do TMNDiagnostics.Error('StickyPolicy',E.Message);end;end;
 procedure TStickyDispatcher.processStickyCommands;
 begin if Owner<>nil then Owner.ProcessCommands;end;
 {$ENDIF}
 constructor TStickyWindows.Create(const Root,BaseURL:string);
 begin
   inherited Create;FLock:=TObject.Create;FCommands:=TQueue<string>.Create;FWindows:=TObjectDictionary<string,TNoteEditorWindow>.Create([doOwnsValues]);
-  FStore:=TStickyNotes.Create(Root);FBaseURL:=BaseURL;
+  FPopupLayouts:=TDictionary<string,TEditorSnapshot>.Create;FStore:=TStickyNotes.Create(Root);FBaseURL:=BaseURL;FContext:=TStickyContextMonitor.Create;
+{$IF not Defined(MAILNOTES_HTTP_TEST) or Defined(MAILNOTES_EDITOR_UI_TEST)}FContext.Start;{$ENDIF}
 {$IF not Defined(MAILNOTES_HTTP_TEST) or Defined(MAILNOTES_EDITOR_UI_TEST)}
-{$IFDEF MSWINDOWS}FHandle:=AllocateHWnd(Dispatch);{$ELSE}FDispatcher:=TStickyDispatcher.Create;FDispatcher.Owner:=Self;GDispatchers.Add(FDispatcher);{$ENDIF}
+{$IFDEF MSWINDOWS}FHandle:=AllocateHWnd(Dispatch);SetTimer(FHandle,151,1000,nil);{$ELSE}FDispatcher:=TStickyDispatcher.Create;FDispatcher.Owner:=Self;GDispatchers.Add(FDispatcher);FPolicyTimer:=TNSTimer.Wrap(TNSTimer.OCClass.scheduledTimerWithTimeInterval(1,FDispatcher.GetObjectID,sel_getUid('tickStickyNotes:'),nil,True));FPolicyTimer.retain;{$ENDIF}
 {$ENDIF}
 end;
 destructor TStickyWindows.Destroy;
 begin
+{$IFDEF MACOS}if FPolicyTimer<>nil then begin FPolicyTimer.invalidate;FPolicyTimer.release;end;{$ELSE}if FHandle<>0 then KillTimer(FHandle,151);{$ENDIF}
+  FContext.Free;
 {$IFDEF MACOS}if FDispatcher<>nil then FDispatcher.Owner:=nil;{$ENDIF}
   for var ID in FWindows.Keys do if ID<>'manager' then try FlushLayout(ID);except end;
 {$IFDEF MSWINDOWS}if FHandle<>0 then DeallocateHWnd(FHandle);{$ELSE}{ Pending Cocoa selectors retain their dispatcher until finalization. }{$ENDIF}
-  FWindows.Free;FCommands.Free;FStore.Free;FLock.Free;inherited;
+  FPopupLayouts.Free;FWindows.Free;FCommands.Free;FStore.Free;FLock.Free;inherited;
 end;
 procedure TStickyWindows.Enqueue(const Command:string);
 begin
@@ -79,7 +99,7 @@ begin
 end;
 {$IFDEF MSWINDOWS}
 procedure TStickyWindows.Dispatch(var M:TMessage);
-begin if M.Msg=DISPATCH_STICKY then begin ProcessCommands;M.Result:=0;end else M.Result:=DefWindowProc(FHandle,M.Msg,M.WParam,M.LParam);end;
+begin if (M.Msg=WM_TIMER) and (M.WParam=151) then begin try Tick;except on E:Exception do TMNDiagnostics.Error('StickyPolicy',E.Message);end;M.Result:=0;end else if M.Msg=DISPATCH_STICKY then begin ProcessCommands;M.Result:=0;end else M.Result:=DefWindowProc(FHandle,M.Msg,M.WParam,M.LParam);end;
 {$ENDIF}
 procedure TStickyWindows.ProcessCommands;
 var C,ID:string;Window:TNoteEditorWindow;
@@ -89,8 +109,25 @@ begin
     while FCommands.Count>0 do begin
       C:=FCommands.Dequeue;ID:=C.Substring(1);
       try
-        if C[1]='O' then OpenNative(ID)
+        if C[1]='Q' then begin
+          // A snooze must save and hide an open editor, including a pinned note.
+          if FWindows.TryGetValue(ID,Window) and (Window.Session.Snapshot.State='open') then Window.Session.RequestClose
+          else FStore.Options(ID,'',-1,0);
+        end
+        else if C[1]='T' then begin
+          var D:=FStore.Get(ID);
+          try
+            if D.GetValue<Boolean>('visible',False) then begin
+              // Let the editor flush pending changes before its normal close handshake.
+              if FWindows.TryGetValue(ID,Window) and (Window.Session.Snapshot.State='open') then Window.Session.RequestClose
+              else FStore.Options(ID,'',-1,0);
+            end else begin FStore.Options(ID,'',-1,1);OpenNative(ID);end;
+          finally D.Free;end;
+        end
+        else if C[1]='O' then OpenNative(ID)
         else if C[1]='C' then begin var P:=ID.IndexOf(':');if P<2 then raise Exception.Create('Ungueltiges Fensterkommando.');CollapseNative(ID.Substring(P+1),ID[1]='1',StrToInt(ID.Substring(1,P-1)));end
+        else if C[1]='V' then PopupNative(ID.Substring(1),ID[1]='1')
+        else if C[1]='P' then FContext.RequestAccess
         else if C[1]='D' then begin if FWindows.TryGetValue(ID,Window) then Window.StartDrag;end
         else if C[1]='A' then begin if FWindows.TryGetValue(ID,Window) and (Window.Session.Snapshot.State='open') then OpenNative(ID);end
         else if FWindows.TryGetValue(ID,Window) then Window.Close;
@@ -98,7 +135,7 @@ begin
     end;
   finally TMonitor.Exit(FLock);end;
 end;
-procedure TStickyWindows.OpenNative(const ID:string;StoredBounds:Boolean);
+procedure TStickyWindows.OpenNative(const ID:string;StoredBounds:Boolean;Activate:Boolean);
 var W:TNoteEditorWindow;D:TJSONObject;Token:string;
 begin
 {$IFDEF MSWINDOWS}
@@ -111,6 +148,7 @@ begin
     Token:=W.Session.BeginEdit('sticky-manager','Haftnotizen',FBaseURL,1,0);
     W.Session.SetViewURL(FBaseURL+'sticky-manager.html?token='+TNetEncoding.URL.Encode(Token));
     W.ConfigureDesktop(100,100,620,560,False,False);
+    W.MoveToCurrentSpace;
   end else begin
     D:=FStore.Get(ID);
     try
@@ -122,10 +160,93 @@ begin
       else W.ConfigureDesktop(D.GetValue<Integer>('x'),D.GetValue<Integer>('y'),D.GetValue<Integer>('width'),D.GetValue<Integer>('height'),D.GetValue<Boolean>('topmost'),True,D.GetValue<Boolean>('collapsed',False));
     finally D.Free;end;
   end;
-  W.Show;
+  if ID<>'manager' then begin
+    var P:=FStore.Policy(ID);var Env:=FContext.Snapshot;
+    try var Rule:=P.GetValue<TJSONObject>('context',nil);W.SetContextAttached((Rule<>nil) and Rule.GetValue<Boolean>('enabled',False));W.SetContextVisible(Allows(P,Env));finally Env.Free;P.Free;end;
+  end;
+  W.Show(Activate);
+end;
+function TStickyWindows.List:TJSONArray;
+var Env:TJSONObject;Allowed:Boolean;
+begin
+  Result:=FStore.List;Env:=FContext.Snapshot;
+  try for var D in Result do begin
+    var Policy:=D.GetValue<TJSONObject>('policy',nil);Allowed:=False;
+    if Policy<>nil then try Allowed:=Allows(Policy,Env);except Allowed:=False;end;
+    TStickyNotes.SetValue(D as TJSONObject,'displayed',TJSONBool.Create(D.GetValue<Boolean>('visible',False) and Allowed));
+  end;finally Env.Free;end;
+end;
+{$IF Defined(MAILNOTES_STICKY_TEST)}
+procedure TStickyWindows.TestContext(Value:TJSONObject);begin FContext.InjectForTest(Value);end;
+procedure TStickyWindows.TestResize(const ID:string;Width,Height:Integer);
+var S:TEditorSnapshot;
+begin S:=FWindows[ID].Session.Snapshot;FWindows[ID].ApplyDesktopBounds(S.WindowX,S.WindowY,Width,Height,S.Topmost);end;
+function TStickyWindows.TestContextSpaces(const ID:string):Boolean;begin Result:=FWindows[ID].TestContextSpaces;end;
+function TStickyWindows.TestForeground(const ID:string):Boolean;begin Result:=FWindows[ID].TestForeground;end;
+function TStickyWindows.TestVisible(const ID:string):Boolean;begin Result:=FWindows[ID].TestVisible;end;
+{$ENDIF}
+function TStickyWindows.ContextInfo(Inventory:Boolean):TJSONObject;
+begin if Inventory then FContext.RequestInventory;Result:=FContext.Snapshot;end;
+function TStickyWindows.Allows(Policy,Environment:TJSONObject):Boolean;
+var Rule:TJSONObject;Sample:TDateTime;
+begin
+  Rule:=Policy.GetValue<TJSONObject>('context',nil);
+  if (Rule=nil) or not Rule.GetValue<Boolean>('enabled',False) then Exit(True);
+  if not TryISO8601ToDate(Environment.GetValue<string>('sampledAt',''),Sample,True) or
+     (SecondsBetween(TTimeZone.Local.ToUniversalTime(Now),Sample)>10) then Exit(False);
+  Result:=TStickyPolicy.Matches(Rule,Environment.GetValue<string>('activeApp',''),Environment.GetValue<string>('activeTitle',''),
+    Environment.GetValue<TJSONArray>('windows',nil),Environment.GetValue<Boolean>('titleAccess',False),Environment.GetValue<string>('activePath',''),Environment.GetValue<string>('activeWindowId',''));
+end;
+procedure TStickyWindows.SetReminderNotifier(const Value:TProc<Integer>);
+begin TMonitor.Enter(FLock);try FNotify:=Value;finally TMonitor.Exit(FLock);end;end;
+procedure TStickyWindows.Tick;
+var Notes:TJSONArray;Env:TJSONObject;NeedTitles:Boolean;W:TNoteEditorWindow;Due:TArray<TStickyReminder>;
+begin
+  Notes:=FStore.List;Env:=FContext.Snapshot;
+  try
+    NeedTitles:=False;
+    for var D in Notes do begin
+      var Policy:=D.GetValue<TJSONObject>('policy',nil);if Policy=nil then Continue;
+      var Rule:=Policy.GetValue<TJSONObject>('context',nil);
+      if D.GetValue<Boolean>('visible',False) and (Rule<>nil) and Rule.GetValue<Boolean>('enabled',False) and ((Rule.GetValue<string>('titleContains','')<>'') or (Rule.GetValue<TJSONArray>('targets',nil)<>nil)) then NeedTitles:=True;
+      if FWindows.TryGetValue(D.GetValue<string>('id'),W) and (W.Session.Snapshot.State='open') then begin W.SetContextAttached((Rule<>nil) and Rule.GetValue<Boolean>('enabled',False));W.SetContextVisible(Allows(Policy,Env));end;
+    end;
+    FContext.ReadTitles(NeedTitles);
+  finally Env.Free;Notes.Free;end;
+  if not Assigned(FNotify) then Exit;
+  Due:=FStore.ClaimDue(DateToISO8601(TTimeZone.Local.ToUniversalTime(Now),True));if Length(Due)=0 then Exit;
+  try FNotify(Length(Due));except
+    for var R in Due do FStore.RetryReminder(R.ID,R.DueUTC);raise;
+  end;
+  for var R in Due do begin FStore.Options(R.ID,'',-1,1);TMonitor.Enter(FLock);try if not FWindows.TryGetValue(R.ID,W) or (W.Session.Snapshot.State<>'open') then OpenNative(R.ID,False,False);finally TMonitor.Exit(FLock);end;end;
 end;
 procedure TStickyWindows.Open(const ID:string);
 begin if ID<>'manager' then FStore.Options(ID,'',-1,1);Enqueue('O'+ID);end;
+procedure TStickyWindows.RequestHide(const ID:string);
+begin if ID='manager' then raise EStickyConflict.Create('Ungueltige Haftnotiz.');Enqueue('Q'+ID);end;
+procedure TStickyWindows.Toggle(const ID:string);
+begin if ID='manager' then raise EStickyConflict.Create('Ungueltige Haftnotiz.');Enqueue('T'+ID);end;
+procedure TStickyWindows.Popup(const ID,Token:string;Expanded:Boolean);
+begin
+  if (ID='manager') or (Snapshot(ID,Token).State<>'open') then raise EStickyConflict.Create('Das Haftnotizfenster ist geschlossen.');
+  Enqueue('V'+IntToStr(Ord(Expanded))+ID);
+end;
+function TStickyWindows.PopupExpanded(const ID:string):Boolean;
+begin TMonitor.Enter(FLock);try Result:=FPopupLayouts.ContainsKey(ID);finally TMonitor.Exit(FLock);end;end;
+procedure TStickyWindows.PopupNative(const ID:string;Expanded:Boolean);
+var W:TNoteEditorWindow;S:TEditorSnapshot;Width,Height,Y:Integer;
+begin
+  if not FWindows.TryGetValue(ID,W) then Exit;if W.Session.Snapshot.State<>'open' then Exit;
+  if Expanded then begin
+    if FPopupLayouts.ContainsKey(ID) then Exit;
+    S:=W.Session.Snapshot;FPopupLayouts.Add(ID,S);Width:=Max(S.WindowWidth,360);Height:=Max(S.WindowHeight,420);Y:=S.WindowY;
+{$IFDEF MACOS}Y:=Y+S.WindowHeight-Height;{$ENDIF}
+    W.ApplyDesktopBounds(S.WindowX,Y,Width,Height,S.Topmost);
+  end else begin
+    if not FPopupLayouts.TryGetValue(ID,S) then Exit;FPopupLayouts.Remove(ID);
+    W.ApplyDesktopBounds(S.WindowX,S.WindowY,S.WindowWidth,S.WindowHeight,S.Topmost);
+  end;
+end;
 procedure TStickyWindows.Collapse(const ID,Token:string;Collapsed:Boolean;Height:Integer);
 begin
   if Snapshot(ID,Token).State<>'open' then raise EStickyConflict.Create('Das Fenster ist geschlossen.');
@@ -135,11 +256,13 @@ end;
 procedure TStickyWindows.CollapseNative(const ID:string;Collapsed:Boolean;Height:Integer);
 var W:TNoteEditorWindow;S:TEditorSnapshot;
 begin
-  if not FWindows.TryGetValue(ID,W) then Exit;S:=W.Session.Snapshot;if S.State<>'open' then Exit;
+  if not FWindows.TryGetValue(ID,W) then Exit;PopupNative(ID,False);S:=W.Session.Snapshot;if S.State<>'open' then Exit;
   FlushLayout(ID);
   FStore.Collapse(ID,Collapsed,Height,S.WindowX,S.WindowY,S.WindowWidth,S.WindowHeight,{$IFDEF MACOS}True{$ELSE}False{$ENDIF});
   OpenNative(ID,True);
 end;
+procedure TStickyWindows.RequestContextAccess;
+begin Enqueue('P');end;
 procedure TStickyWindows.Drag(const ID:string);
 begin Enqueue('D'+ID);end;
 procedure TStickyWindows.Apply(const ID:string);
@@ -169,21 +292,21 @@ end;
 procedure TStickyWindows.FlushLayout(const ID:string);
 var W:TNoteEditorWindow;S:TEditorSnapshot;
 begin
-  TMonitor.Enter(FLock);try if not FWindows.TryGetValue(ID,W) then Exit;S:=W.Session.Snapshot;finally TMonitor.Exit(FLock);end;
+  TMonitor.Enter(FLock);try if not FWindows.TryGetValue(ID,W) then Exit;if not FPopupLayouts.TryGetValue(ID,S) then S:=W.Session.Snapshot;finally TMonitor.Exit(FLock);end;
   if (ID<>'manager') and (S.WindowWidth>0) then FStore.Bounds(ID,S.WindowX,S.WindowY,S.WindowWidth,S.WindowHeight);
 end;
 procedure TStickyWindows.Hide(const ID,Token:string);
 var W:TNoteEditorWindow;
 begin
   Snapshot(ID,Token);FlushLayout(ID);if ID<>'manager' then FStore.Options(ID,'',-1,0);
-  TMonitor.Enter(FLock);try W:=FWindows[ID];W.Session.Close(Token);finally TMonitor.Exit(FLock);end;
+  TMonitor.Enter(FLock);try W:=FWindows[ID];W.Session.Close(Token);FPopupLayouts.Remove(ID);finally TMonitor.Exit(FLock);end;
   Enqueue('H'+ID);
 end;
 procedure TStickyWindows.Remove(const ID:string);
 var W:TNoteEditorWindow;S:TEditorSnapshot;
 begin
   FStore.Delete(ID);
-  TMonitor.Enter(FLock);try if FWindows.TryGetValue(ID,W) then begin S:=W.Session.Snapshot;W.Session.Close(S.Token);end;finally TMonitor.Exit(FLock);end;
+  TMonitor.Enter(FLock);try FPopupLayouts.Remove(ID);if FWindows.TryGetValue(ID,W) then begin S:=W.Session.Snapshot;W.Session.Close(S.Token);end;finally TMonitor.Exit(FLock);end;
   Enqueue('H'+ID);
 end;
 procedure TStickyWindows.Ready(const ID,Token:string);

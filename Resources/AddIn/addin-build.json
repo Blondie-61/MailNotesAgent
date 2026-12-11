@@ -2,10 +2,6 @@
   "version": 1,
   "files": [
     {
-      "path": "98da9651671c818f81b3.css",
-      "sha256": "d610b885fe7eaafa090eca09b3580be83cae0363527b1207104f76d8cfbde2e8"
-    },
-    {
       "path": "assets/icon-128.png",
       "sha256": "f6136a5db3669efdef1a8f5044fd4b68be7f5b47b48df388b453b3d650c91feb"
     },
@@ -38,6 +34,10 @@
       "sha256": "c78a578f16d488e3a9d8c675fcf27173daa1b9754db0fbd0f36df2b42b1f55c6"
     },
     {
+      "path": "cb760e22491f0d58359d.css",
+      "sha256": "0d1c2851e85ae06223f1fd5371b2f04022763599f32b61dd2107f1ad85d6b472"
+    },
+    {
       "path": "commands.html",
       "sha256": "fe26a59ffb1d4e73a4e4896aefed714b8dd50015532e44938738136a33b3661f"
     },
@@ -46,12 +46,16 @@
       "sha256": "77ddd9f3bdd27b97747c50b66594b1ac3d1091aed43ae29363015ec6fcd33b9f"
     },
     {
+      "path": "d1c6d18f5d6df5d704b1.css",
+      "sha256": "7642d94b8458a43c1be8d4357d80c619b2b8d3790042cf7a1e8f4febfbdd9815"
+    },
+    {
       "path": "editor.html",
-      "sha256": "7694d6d3be38d96e5c4077d2badc41fb3677b441ee015aac8bdbc82ad58ea3ef"
+      "sha256": "bb2e098d68a80f47d21ee1d0f454a05875080bf1c15fa000e5bd0b486986693e"
     },
     {
       "path": "manifest.xml",
-      "sha256": "d847f4d5ad2a9ede81b7d792b5d0dede83dd5dc945c0f67f845ede96666be343"
+      "sha256": "c7553570ce9d11b06bab244e4eae892b4f999d0b04c07892702a607bb0375c9f"
     },
     {
       "path": "polyfill.js",
@@ -59,20 +63,20 @@
     },
     {
       "path": "sticky-manager.html",
-      "sha256": "9f5681a1aca627775ea4bb5fd416b48a3d9f5b6602687e92f028c82bddb2a9ff"
+      "sha256": "6fb6d5f0623aa26f8083b377e58f3879b482ec914849eed8fc3310b866693491"
     },
     {
       "path": "sticky-manager.js",
-      "sha256": "e202b315de4ad59defa06458bc3c4519007e7c7083e7fb285a83ca28a4039b2b"
+      "sha256": "cdbd92cb57326a3e8f64bcee3642fcb6ca7ce45e031ad9cbb17ff8f604f906be"
     },
     {
       "path": "taskpane.html",
-      "sha256": "a059f9e4274d8f4cedd0686c9f9fe3acb73f9ec84a3dc0fe04386899f6df693a"
+      "sha256": "048b7fe1a2713481cd62f1e4af0917d0850999b57f26666b6b067cf550f38c31"
     },
     {
       "path": "taskpane.js",
-      "sha256": "ddb6e2015b3ef017305bfe2e82347e24da9d13e527cb86f3ca9e4fd868db409b"
+      "sha256": "ca002dedcaa0d2891e1c65c5a151c0b5f804f7ca20ed4ae61858bebdfd6f0d80"
     }
   ],
-  "buildId": "e36657142b570d9387895e4c4325e1ce19e7b7d1b39a8229ac38ee806fe69ea4"
+  "buildId": "9c96457bb525a32120f220138848aa2a8ae7e8f2679dd77b5873ec37e7cf52b6"
 }

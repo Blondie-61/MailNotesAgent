@@ -41,6 +41,7 @@ cp "$SCRIPT_DIR/MailNotes-color.icns" "$PAYLOAD/MailNotesAgent.app/Contents/Reso
 # Das Entwicklungssiegel passt nach dem Paketexport nicht mehr.
 # Fuer dieses lokale Testpaket App und Bibliotheken ad hoc versiegeln.
 /usr/bin/xattr -cr "$PAYLOAD/MailNotesAgent.app"
+/usr/bin/touch "$PAYLOAD/MailNotesAgent.app"
 /usr/bin/codesign --force --deep --sign - "$PAYLOAD/MailNotesAgent.app"
 /usr/bin/codesign --verify --deep --strict "$PAYLOAD/MailNotesAgent.app"
 cp "$SCRIPT_DIR/InstallAgentMac.sh" "$SCRIPT_DIR/de.mailnotes.agent.plist.template" "$PAYLOAD/"
@@ -103,6 +104,12 @@ Die Migration ergaenzt das Schema einschliesslich optionaler Notizversionierung 
 Der Agent muss https://localhost:48571 erreichen koennen.
 Ist Port 48571 durch einen manuell gestarteten Prozess belegt,
 bricht die Installation mit einem Hinweis ab.
+
+Fensterzuordnung fuer Haftnotizen
+Die Freigabe steht unter Datenschutz & Sicherheit, Geraetesteuerung und Datenzugriff
+(je nach macOS-Version Bedienungshilfen). Beim Hinzufuegen die vollstaendige .app auswaehlen.
+Wird eine gesetzte Freigabe nicht erkannt, den Agenten regulaer beenden und dieselbe App
+erneut starten.
 
 Die optionale Notizversionierung wird unter i im Outlook-Add-in eingeschaltet.
 Wiedervorlage, Erledigt-Status und Favorit bleiben bei einer Wiederherstellung erhalten.
