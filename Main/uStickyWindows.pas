@@ -43,9 +43,11 @@ type
     function TestFrame(const ID:string):Boolean;procedure TestCapture(const ID,FileName:string);{$ENDIF}
     procedure Restore;
     procedure Open(const ID:string);
+    procedure OpenNewNote;
     procedure Toggle(const ID:string);
     procedure RequestHide(const ID:string);
     procedure PickImage(const ID:string);
+    procedure PickFileLinks(const ID, Token: string);
     function Snapshot(const ID,Token:string):TEditorSnapshot;
     procedure Hide(const ID,Token:string);
     procedure Remove(const ID:string);
@@ -62,7 +64,7 @@ type
     property Store:TStickyNotes read FStore;
   end;
 implementation
-uses System.DateUtils,System.IOUtils,System.NetEncoding,System.Math,uDiagnostics,
+uses uAgentText, System.DateUtils,System.IOUtils,System.NetEncoding,System.Math,uDiagnostics,uAppInfo,
 {$IFDEF MACOS}Macapi.Helpers,Macapi.ObjCRuntime,{$ENDIF}System.StrUtils;
 {$IFDEF MACOS}var GDispatchers:TObjectList<TStickyDispatcher>;{$ENDIF}
 const DISPATCH_STICKY=1024+189;
@@ -129,8 +131,16 @@ begin
           finally D.Free;end;
         end
         else if C[1]='I' then begin if FWindows.TryGetValue(ID,Window) then begin TMonitor.Exit(FLock);try Window.PickImage;finally TMonitor.Enter(FLock);end;end;end
+        else if C[1] = 'F' then begin
+          var Separator := ID.IndexOf(':');
+          if (Separator > 0) and FWindows.TryGetValue(ID.Substring(0, Separator), Window) and
+             (Window.Session.Snapshot.Token = ID.Substring(Separator + 1)) then begin
+            TMonitor.Exit(FLock);
+            try Window.PickFileLinks; finally TMonitor.Enter(FLock); end;
+          end;
+        end
         else if C[1]='O' then OpenNative(ID)
-        else if C[1]='C' then begin var P:=ID.IndexOf(':');if P<2 then raise Exception.Create('Ungueltiges Fensterkommando.');CollapseNative(ID.Substring(P+1),ID[1]='1',StrToInt(ID.Substring(1,P-1)));end
+        else if C[1]='C' then begin var P:=ID.IndexOf(':');if P<2 then raise Exception.Create(RSStickyWindowsUngueltigesFensterkommando);CollapseNative(ID.Substring(P+1),ID[1]='1',StrToInt(ID.Substring(1,P-1)));end
         else if C[1]='V' then PopupNative(ID.Substring(1),ID[1]='1')
         else if C[1]='P' then FContext.RequestAccess
         else if C[1]='D' then begin if FWindows.TryGetValue(ID,Window) then Window.StartDrag;end
@@ -148,9 +158,17 @@ begin
   // reopened notes a fresh host/session so that callback cannot invalidate it.
   if FWindows.TryGetValue(ID,W) and (W.Session.Snapshot.State<>'open') then FWindows.Remove(ID);
 {$ENDIF}
-  if not FWindows.TryGetValue(ID,W) then begin W:=TNoteEditorWindow.Create;FWindows.Add(ID,W);end;
+  if not FWindows.TryGetValue(ID, W) then begin
+    W := TNoteEditorWindow.Create;
+    FWindows.Add(ID, W);
+    if ID <> 'manager' then begin
+      var StickyID := ID;
+      W.AddFileLinks := function(const Paths: TArray<string>): Integer
+        begin Result := FStore.AddFileLinks(StickyID, Paths, TAppInfo.PlatformName); end;
+    end;
+  end;
   if ID='manager' then begin
-    Token:=W.Session.BeginEdit('sticky-manager','Haftnotizen',FBaseURL,1,0);
+    Token:=W.Session.BeginEdit('sticky-manager',RSStickyNotes,FBaseURL,1,0);
     W.Session.SetViewURL(FBaseURL+'sticky-manager.html?token='+TNetEncoding.URL.Encode(Token));
     W.ConfigureDesktop(100,100,620,560,False,False);
     W.MoveToCurrentSpace;
@@ -226,19 +244,37 @@ begin
   try FNotify(Length(Due));except
     for var R in Due do FStore.RetryReminder(R.ID,R.DueUTC);raise;
   end;
-  for var R in Due do begin FStore.Options(R.ID,'',-1,1);TMonitor.Enter(FLock);try if not FWindows.TryGetValue(R.ID,W) or (W.Session.Snapshot.State<>'open') then OpenNative(R.ID,False,False);finally TMonitor.Exit(FLock);end;end;
+  for var R in Due do begin
+    FStore.Options(R.ID,'',-1,1);
+    TMonitor.Enter(FLock);
+    try
+      if not FWindows.TryGetValue(R.ID,W) or (W.Session.Snapshot.State<>'open') then OpenNative(R.ID,False,False);
+      if FWindows.TryGetValue(R.ID,W) then W.DrawAttention;
+    finally TMonitor.Exit(FLock);end;
+  end;
 end;
 procedure TStickyWindows.Open(const ID:string);
 begin if ID<>'manager' then FStore.Options(ID,'',-1,1,-1,0);Enqueue('O'+ID);end;
+procedure TStickyWindows.OpenNewNote;
+begin
+  Enqueue('O' + FStore.CreateBlank);
+end;
+
 procedure TStickyWindows.PickImage(const ID:string);
-begin if ID='manager' then raise EStickyConflict.Create('Ungueltige Haftnotiz.');Enqueue('I'+ID);end;
+begin if ID='manager' then raise EStickyConflict.Create(RSStickyWindowsUngueltigeHaftnotiz);Enqueue('I'+ID);end;
+procedure TStickyWindows.PickFileLinks(const ID, Token: string);
+begin
+  if ID = 'manager' then raise EStickyConflict.Create(RSStickyWindowsUngultigeHaftnotiz);
+  Enqueue('F' + ID + ':' + Token);
+end;
+
 procedure TStickyWindows.RequestHide(const ID:string);
-begin if ID='manager' then raise EStickyConflict.Create('Ungueltige Haftnotiz.');Enqueue('Q'+ID);end;
+begin if ID='manager' then raise EStickyConflict.Create(RSStickyWindowsUngueltigeHaftnotiz);Enqueue('Q'+ID);end;
 procedure TStickyWindows.Toggle(const ID:string);
-begin if ID='manager' then raise EStickyConflict.Create('Ungueltige Haftnotiz.');Enqueue('T'+ID);end;
+begin if ID='manager' then raise EStickyConflict.Create(RSStickyWindowsUngueltigeHaftnotiz);Enqueue('T'+ID);end;
 procedure TStickyWindows.Popup(const ID,Token:string;Expanded:Boolean);
 begin
-  if (ID='manager') or (Snapshot(ID,Token).State<>'open') then raise EStickyConflict.Create('Das Haftnotizfenster ist geschlossen.');
+  if (ID='manager') or (Snapshot(ID,Token).State<>'open') then raise EStickyConflict.Create(RSStickyWindowsDasHaftnotizfensterIstGeschlossen);
   Enqueue('V'+IntToStr(Ord(Expanded))+ID);
 end;
 function TStickyWindows.PopupExpanded(const ID:string):Boolean;
@@ -259,8 +295,8 @@ begin
 end;
 procedure TStickyWindows.Collapse(const ID,Token:string;Collapsed:Boolean;Height:Integer);
 begin
-  if Snapshot(ID,Token).State<>'open' then raise EStickyConflict.Create('Das Fenster ist geschlossen.');
-  if (ID='manager') or (Height<32) or (Height>120) then raise Exception.Create('Ungueltige Haftnotizgroesse.');
+  if Snapshot(ID,Token).State<>'open' then raise EStickyConflict.Create(RSStickyWindowsDasFensterIstGeschlossen);
+  if (ID='manager') or (Height<32) or (Height>120) then raise Exception.Create(RSStickyWindowsUngueltigeHaftnotizgroesse);
   Enqueue('C'+IntToStr(Ord(Collapsed))+IntToStr(Height)+':'+ID);
 end;
 procedure TStickyWindows.CollapseNative(const ID:string;Collapsed:Boolean;Height:Integer);
@@ -296,9 +332,9 @@ function TStickyWindows.Snapshot(const ID,Token:string):TEditorSnapshot;
 var W:TNoteEditorWindow;
 begin
   TMonitor.Enter(FLock);try
-    if not FWindows.TryGetValue(ID,W) then raise EStickyConflict.Create('Das Haftnotizfenster ist nicht mehr geoeffnet.');
-    try Result:=W.Session.Snapshot(Token);except raise EStickyConflict.Create('Haftnotiz-Sitzung ungueltig.');end;
-    if (Token='') or (Token<>Result.Token) then raise EStickyConflict.Create('Haftnotiz-Sitzung ungueltig.');
+    if not FWindows.TryGetValue(ID,W) then raise EStickyConflict.Create(RSStickyWindowsDasHaftnotizfensterIstNichtMehrGeoeffnet);
+    try Result:=W.Session.Snapshot(Token);except raise EStickyConflict.Create(RSStickyWindowsHaftnotizSitzungUngueltig);end;
+    if (Token='') or (Token<>Result.Token) then raise EStickyConflict.Create(RSStickyWindowsHaftnotizSitzungUngueltig);
   finally TMonitor.Exit(FLock);end;
 end;
 procedure TStickyWindows.FlushLayout(const ID:string);
@@ -326,8 +362,10 @@ begin Snapshot(ID,Token);TMonitor.Enter(FLock);try FWindows[ID].Session.MarkRead
 procedure TStickyWindows.QueueMail(const ID:string;const URL:string);
 var D:TJSONObject;
 begin
-  if (URL<>'') and (not StartsText('mailnotes:',URL) or (Length(URL)>4096)) then raise Exception.Create('Ungueltiger Mail-Link.');
+  if (URL<>'') and (not StartsText('mailnotes:',URL) or (Length(URL)>4096)) then raise Exception.Create(RSStickyWindowsUngueltigerMailLink);
   D:=FStore.Get(ID);try
+    if (URL = '') and (D.GetValue<string>('sourceMailId', '') = '') then
+      raise Exception.Create(RSStickyWindowsDieseHaftnotizHatKeineUrsprungsmail);
     TMonitor.Enter(FLock);try if URL<>'' then FMailLink:=URL else FMailLink:='mailnotes:'+D.GetValue<string>('sourceMailId');FMailBox:=D.GetValue<string>('sourceMailbox');FMailExpires:=Now+60/86400;finally TMonitor.Exit(FLock);end;
   finally D.Free;end;
 end;

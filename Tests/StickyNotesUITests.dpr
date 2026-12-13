@@ -61,6 +61,25 @@ begin
     Check(Ready,'Sticky native page did not initialize');
 Check(Server.StickyFrameForTest(StickyID),'Caption, resize edge or keyboard focus incorrect');
     StickyToken:=Server.StickySnapshotForTest(StickyID).Token;
+    Form.Clear;Form.Values['id']:=StickyID;Form.Values['token']:=StickyToken;
+    Form.Values['title']:='Projektplan';
+    Response:=Client.Post('http://localhost:48580/sticky/title',Form);
+    Check(Response.Contains('"title":"Projektplan"'),'Rename returns saved title');
+    ReferenceFile := TPath.Combine(Folder, 'Beispiel.pdf');
+    TFile.WriteAllText(ReferenceFile, 'Original');
+    Check(Server.StickyImageFileForTest(StickyID, ReferenceFile), 'Desktop drop accepts non-image file');
+    Check(Server.StickyImageFileForTest(StickyID, ReferenceFile), 'Repeated file drop is accepted');
+    Check(Server.StickySnapshotForTest(StickyID).FilesRevision = 1, 'Only the first drop refreshes the link list');
+    var Query := '?id=' + StickyID + '&token=' + StickyToken;
+    O := TJSONObject.ParseJSONValue(Client.Get('http://localhost:48580/sticky/files' + Query)) as TJSONObject;
+    try
+      var Files := O.GetValue<TJSONArray>('files');
+      Check(Files.Count = 1, 'Duplicate drop must not create another link');
+      Check(Files.Items[0].GetValue<string>('name') = 'Beispiel.pdf', 'Linked file appears in sticky list');
+      Check(Files.Items[0].GetValue<string>('path') = ReferenceFile, 'Path targets the original');
+    finally
+      O.Free;
+    end;
     Form.Clear;Form.Values['id']:=StickyID;Form.Values['token']:=StickyToken;Form.Values['topmost']:='1';Form.Values['color']:='blue';
     Client.Post('http://localhost:48580/sticky/options',Form);
     Deadline:=IncSecond(Now,2);repeat Pump;until Now>Deadline;
@@ -91,11 +110,22 @@ Check(Server.StickyFrameForTest(StickyID),'Caption, resize edge or keyboard focu
     repeat Pump;Closed:=Server.StickySnapshotForTest(StickyID).State='closed';until Closed or(Now>Deadline);
     Check(Closed,'Sticky window close/save handshake failed');
     Check(Client.Get('http://localhost:48580/sticky/list').Contains('"visible":false'),'Sticky close must preserve hidden copy');
-    Check(TTrayIcon.TestStickyMenu(Server,StickyID),'Closed copy must appear in menu and reopen through native action');
+    Check(TTrayIcon.TestStickyMenu(Server,StickyID,False,'Projektplan'),'Menu must show the saved title and reopen the same note');
     Ready:=False;Deadline:=IncSecond(Now,30);
-    repeat Pump;try Ready:=Server.StickySnapshotForTest(StickyID).Ready;except Ready:=False;end;until Ready or (Now>Deadline);
+    repeat
+      Pump;
+      try
+        var Reopened := Server.StickySnapshotForTest(StickyID);
+        Ready := (Reopened.State = 'open') and (Reopened.Token <> StickyToken) and Reopened.Ready;
+      except
+        Ready := False;
+      end;
+    until Ready or (Now > Deadline);
     if not Ready then begin var Failure:=Server.StickySnapshotForTest(StickyID);WriteLn('REOPEN ',Failure.State,' feedback=',Failure.Feedback,' url=',Failure.URL);Server.CaptureStickyForTest(StickyID,ImageFile);Deadline:=IncSecond(Now,2);repeat Pump;until Now>Deadline;end;
     Check(Ready,'Hidden sticky could not reopen');
+    var ReopenedToken := Server.StickySnapshotForTest(StickyID).Token;
+    Response := Client.Get('http://localhost:48580/sticky/session?id=' + StickyID + '&token=' + ReopenedToken);
+    Check(Response.Contains('"subject":"Projektplan"'),'Reopened editor must load the saved title instead of the default');
     Check(Server.StickySnapshotForTest(StickyID).Token<>StickyToken,'Reopening must create fresh session');
     Geometry:=Server.StickySnapshotForTest(StickyID);Check(Geometry.WindowWidth<=500,'Reopened window lost compact size');
 {$IFDEF MSWINDOWS}Check((Geometry.WindowX=80) and (Geometry.WindowY=80),'Windows remembered position was overridden by centering');{$ENDIF}
@@ -103,6 +133,13 @@ Check(Server.StickyFrameForTest(StickyID),'Caption, resize edge or keyboard focu
     Server.CaptureStickyForTest(StickyID,'');Deadline:=IncSecond(Now,15);
     repeat Pump;Closed:=Server.StickySnapshotForTest(StickyID).State='closed';until Closed or(Now>Deadline);
     Check(Closed,'Reopened sticky could not close');
+    Server.DeleteStickyNote(StickyID);
+    O := TJSONObject.ParseJSONValue(Client.Get('http://localhost:48580/sticky/list')) as TJSONObject;
+    try
+      Check(O.GetValue<TJSONArray>('notes').Count = 0, 'Deleted sticky disappears from the menu data');
+    finally
+      O.Free;
+    end;
 
     for var I:=1 to 5 do Pump;
     WriteLn('PASS actual sticky native UI: source editor, copy, shared page ready, pin/color, snapshot and safe close/hide');

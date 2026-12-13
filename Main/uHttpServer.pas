@@ -134,6 +134,8 @@ type
 
     procedure SetStickyReminderNotifier(const Notify:TProc<Integer>);
     procedure OpenStickyManager;
+    procedure OpenNewStickyNote;
+    procedure DeleteStickyNote(const ID: string);
     function StickyNotesList:TJSONArray;
     procedure OpenStickyNote(const ID:string);
     procedure ToggleStickyNote(const ID:string);
@@ -150,7 +152,7 @@ type
 implementation
 
 uses
-{$IF Defined(MSWINDOWS)}
+uAgentText, {$IF Defined(MSWINDOWS)}
   Winapi.Windows, Winapi.ShellAPI;
 {$ELSEIF Defined(MACOS)}
   Macapi.AppKit, Macapi.Foundation, Macapi.Helpers;
@@ -657,7 +659,7 @@ begin
         try
         try
           if Generation <> FFileLinkGeneration then
-            raise Exception.Create('Die ursprüngliche Zuordnung ist nicht mehr gültig. Bitte Dateifenster erneut öffnen.');
+            raise Exception.Create(RSHttpServerDieUrsprunglicheZuordnungIstNichtMehr);
           RequireEditorWrite(ARequestInfo,MailID,'');
           FDatabase.AddFileLinks(MailID, NoteID, Paths, TAppInfo.PlatformName);
           FFileWindow.Finish(Token, Paths);
@@ -678,7 +680,7 @@ begin
         Note := FDatabase.FindByMailNotesID(MailID);
         try
           if (Note = nil) or (Note.ID = 0) or Note.IsDeleted then
-            raise Exception.Create('Bitte zuerst die Notiz speichern.');
+            raise Exception.Create(RSHttpServerBitteZuerstDieNotizSpeichern);
           RequireEditorWrite(ARequestInfo,MailID,'');
           FDatabase.RequireNoteUnlocked(MailID);
           Subject := Copy(Note.Subject, 1, 200);
@@ -707,7 +709,7 @@ begin
       for Link in Links do begin
         if Found then Json := Json + ','; Found := True;
         Json := Json + '{"id":"' + JsonEscape(Link.ID) + '","name":"' +
-          JsonEscape(ExtractFileName(StringReplace(Link.Path, '\', '/', [rfReplaceAll]))) + '","path":"' + JsonEscape(Link.Path) + '","local":' +
+          JsonEscape(FileNameOnly(Link.Path)) + '","path":"' + JsonEscape(Link.Path) + '","local":' +
           LowerCase(BoolToStr(Link.Platform = TAppInfo.PlatformName, True)) + '}';
       end;
       SendJson(AResponseInfo, Json + ']}'); Exit;
@@ -722,14 +724,14 @@ begin
     end;
     if SameText(ARequestInfo.Document, '/filelinks/open') and SameText(ARequestInfo.Command, 'POST') then
     begin
-      if not Available then raise Exception.Create('Datei ist auf diesem Gerät nicht erreichbar.');
+      if not Available then raise Exception.Create(RSHttpServerDateiIstAufDiesemGeratNicht);
 {$IF Defined(MSWINDOWS)}
       if ShellExecute(0, 'open', PChar(Link.Path), nil, nil, SW_SHOWNORMAL) <= 32 then
-        raise Exception.Create('Datei konnte nicht geöffnet werden.');
+        raise Exception.Create(RSHttpServerDateiKonnteNichtGeoffnetWerden);
 {$ELSEIF Defined(MACOS)}
       if not TNSWorkspace.Wrap(TNSWorkspace.OCClass.sharedWorkspace).openURL(
         TNSURL.Wrap(TNSURL.OCClass.fileURLWithPath(StrToNSStr(Link.Path)))) then
-        raise Exception.Create('Datei konnte nicht geöffnet werden.');
+        raise Exception.Create(RSHttpServerDateiKonnteNichtGeoffnetWerden);
 {$ENDIF}
       SendJson(AResponseInfo, '{"ok":true}'); Exit;
     end;
@@ -1010,7 +1012,7 @@ begin
   if (ID='') and (MessageID<>'') then begin
     N:=FDatabase.FindByMessageID(MessageID);try if N<>nil then ID:=N.MailNotesID;finally N.Free;end;
   end;
-  if ExternallyEdited(ID,Token) then raise ENoteLocked.Create('Die Notiz wird im grossen Editor bearbeitet.');
+  if ExternallyEdited(ID,Token) then raise ENoteLocked.Create(RSHttpServerDieNotizWirdImGrossenEditor);
 end;
 
 procedure THttpServer.RequireEditorSession(const Token, MailID: string);
@@ -1037,7 +1039,7 @@ begin
       try
         N:=FDatabase.FindByMailNotesID(MailID);
         try
-          if (N=nil) or (N.ID=0) or N.IsDeleted then raise Exception.Create('Bitte zuerst die Notiz speichern.');
+          if (N=nil) or (N.ID=0) or N.IsDeleted then raise Exception.Create(RSHttpServerBitteZuerstDieNotizSpeichern);
           BaseURL:=Scheme+'localhost:'+TRuntimeConfig.HttpPort.ToString+'/';
           Token:=FEditorWindow.Session.BeginEdit(MailID,N.Subject,BaseURL,N.ID,FEditorGeneration,ARequestInfo.Params.Values['edited']='1');
         finally N.Free;end;
@@ -1082,7 +1084,7 @@ begin
         try
           FDatabase.AddFileLinks(S.MailID,S.NoteID,Paths,TAppInfo.PlatformName);
           FEditorWindow.Session.FilesSaved(Token,Length(Paths).ToString+' Datei(en) verknuepft.',True);
-        except on E:Exception do FEditorWindow.Session.FilesSaved(Token,'Dateien konnten nicht verknuepft werden. '+E.Message,False);end;
+        except on E:Exception do FEditorWindow.Session.FilesSaved(Token,RSHttpServerDateienKonntenNichtVerknuepftWerden+E.Message,False);end;
       end;
       S:=FEditorWindow.Session.Snapshot(Token);N:=FDatabase.FindByMailNotesID(S.MailID);
       try
@@ -1110,6 +1112,16 @@ procedure THttpServer.ToggleStickyNote(const ID:string);
 begin FStickyWindows.Toggle(ID);end;
 procedure THttpServer.OpenStickyManager;
 begin FStickyWindows.Open('manager');end;
+procedure THttpServer.OpenNewStickyNote;
+begin
+  FStickyWindows.OpenNewNote;
+end;
+
+procedure THttpServer.DeleteStickyNote(const ID: string);
+begin
+  FStickyWindows.Remove(ID);
+end;
+
 procedure THttpServer.HandleSticky(ARequestInfo:TIdHTTPRequestInfo;AResponseInfo:TIdHTTPResponseInfo);
 var Origin,Scheme,ID,Token,Path,Body,Color:string;Doc,Payload,Response:TJSONObject;Value:TJSONValue;S:TEditorSnapshot;N:TNote;Images:TArray<TNoteImage>;Image:TNoteImage;FileLinks:TArray<TNoteFileLink>;
   function P(const Key:string):string;
@@ -1117,7 +1129,7 @@ var Origin,Scheme,ID,Token,Path,Body,Color:string;Doc,Payload,Response:TJSONObje
   procedure NeedSession;
   begin
     S:=FStickyWindows.Snapshot(ID,Token);
-    if S.State<>'open' then raise EStickyConflict.Create('Das Haftnotizfenster ist geschlossen.');
+    if S.State<>'open' then raise EStickyConflict.Create(RSHttpServerDasHaftnotizfensterIstGeschlossen);
   end;
 begin
   Origin:=ARequestInfo.RawHeaders.Values['Origin'];if TRuntimeConfig.UseHttps then Scheme:='https://' else Scheme:='http://';
@@ -1134,10 +1146,10 @@ begin
           if SameText(Path,'/sticky/create-direct') then RequireEditorWrite(ARequestInfo,P('mailNotesId'),'')
           else RequireEditorSession(P('editorSession'),P('mailNotesId'));
           N:=FDatabase.FindByMailNotesID(P('mailNotesId'));
-          if (N=nil) or (N.ID=0) or N.IsDeleted then begin N.Free;raise Exception.Create('Die urspruengliche Notiz fehlt.');end;
+          if (N=nil) or (N.ID=0) or N.IsDeleted then begin N.Free;raise Exception.Create(RSHttpServerDieUrspruenglicheNotizFehlt);end;
           try
             Images:=FDatabase.GetNoteImages(N.ID);FileLinks:=FDatabase.FileLinks(N.MailNotesID);
-            for var I:=0 to High(Images) do begin var ImageID:=Images[I].ImageID;if not FDatabase.GetNoteImage(N.MailNotesID,ImageID,Images[I]) then raise Exception.Create('Ein Bild fehlt.');end;
+            for var I:=0 to High(Images) do begin var ImageID:=Images[I].ImageID;if not FDatabase.GetNoteImage(N.MailNotesID,ImageID,Images[I]) then raise Exception.Create(RSHttpServerEinBildFehlt);end;
           except N.Free;raise;end;
         finally TMonitor.Exit(FDatabaseLock);end;
         try ID:=FStickyWindows.Store.CopyNote(N,Images,P('color'),FileLinks);finally N.Free;end;
@@ -1158,11 +1170,18 @@ begin
       if SameText(Path,'/sticky/manage') and SameText(ARequestInfo.Command,'POST') then begin OpenStickyManager;SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       if SameText(Path,'/sticky/open') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Open(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       if SameText(Path,'/sticky/mail/take') and SameText(ARequestInfo.Command,'POST') then begin SendJson(AResponseInfo,'{"url":"'+JsonEscape(FStickyWindows.TakeMail(P('mailboxAddress')))+'"}');Exit;end;
-      if ID='' then raise Exception.Create('Haftnotiz fehlt.');
+      if ID='' then raise Exception.Create(RSHttpServerHaftnotizFehlt);
       if SameText(Path,'/sticky/close') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Hide(ID,Token);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       NeedSession;
+      if SameText(Path, '/sticky/title') and SameText(ARequestInfo.Command, 'POST') then begin
+        if ID = 'manager' then raise EStickyConflict.Create(RSHttpServerUngultigeHaftnotiz);
+        var Title := FStickyWindows.Store.Rename(ID, P('title'));
+        Response := TJSONObject.Create.AddPair('title', Title);
+        SendJson(AResponseInfo, Response.ToJSON);
+        Exit;
+      end;
       if SameText(Path,'/sticky/popup') and SameText(ARequestInfo.Command,'POST') then begin
-        if (P('expanded')<>'0') and (P('expanded')<>'1') then raise Exception.Create('Ungueltige Fensteroption.');
+        if (P('expanded')<>'0') and (P('expanded')<>'1') then raise Exception.Create(RSHttpServerUngueltigeFensteroption);
         FStickyWindows.Popup(ID,Token,P('expanded')='1');SendJson(AResponseInfo,'{"ok":true}');Exit;
       end;
       if SameText(Path,'/sticky/context/windows') then begin
@@ -1180,16 +1199,16 @@ begin
         var Target:=ID;if ID='manager' then Target:=P('noteId');
         if SameText(Path,'/sticky/context') and SameText(ARequestInfo.Command,'POST') then begin
           Payload:=TJSONObject.ParseJSONValue(P('context')) as TJSONObject;
-          if Payload=nil then raise Exception.Create('Ungueltige Kontextbedingung.');
+          if Payload=nil then raise Exception.Create(RSHttpServerUngueltigeKontextbedingung);
           var Env:=FStickyWindows.ContextInfo;
           try if Payload.GetValue<Boolean>('enabled',False) and ((Payload.GetValue<string>('titleContains','')<>'') or (Payload.GetValue<TJSONArray>('targets',nil)<>nil)) and not Env.GetValue<Boolean>('titleAccess',False) then
-            raise Exception.Create('Fenstertitel benoetigen die Freigabe fuer Bedienungshilfen.');finally Env.Free;end;
+            raise Exception.Create(RSHttpServerFenstertitelBenoetigenDieFreigabeFuerBedienungshilfen);finally Env.Free;end;
           FStickyWindows.Store.SetContext(Target,Payload);FStickyWindows.Apply(Target);
         end else if SameText(Path,'/sticky/reminder') and SameText(ARequestInfo.Command,'POST') then begin
           var UTC:=P('reminderUtc');
           if P('minutes')<>'' then begin
             var Minutes:=StrToInt(P('minutes'));var Valid:=False;for var PresetMinute in TStickyPolicy.SnoozeMinutes do if PresetMinute=Minutes then Valid:=True;
-            if not Valid then raise Exception.Create('Die Schlummerdauer ist nicht mehr als Vorgabe konfiguriert.');
+            if not Valid then raise Exception.Create(RSHttpServerDieSchlummerdauerIstNichtMehrAls);
             UTC:=DateToISO8601(IncMinute(TTimeZone.Local.ToUniversalTime(Now),Minutes),True);
           end;
           FStickyWindows.Store.SetReminder(Target,UTC,P('expected'),True);
@@ -1202,7 +1221,7 @@ begin
         SendJson(AResponseInfo,Response.ToJSON);Exit;
       end;
       if SameText(Path,'/sticky/collapse') and SameText(ARequestInfo.Command,'POST') then begin
-        if (P('collapsed')<>'0') and (P('collapsed')<>'1') then raise Exception.Create('Ungueltiger Fensterzustand.');
+        if (P('collapsed')<>'0') and (P('collapsed')<>'1') then raise Exception.Create(RSHttpServerUngueltigerFensterzustand);
         FStickyWindows.Collapse(ID,Token,P('collapsed')='1',StrToInt(P('height')));SendJson(AResponseInfo,'{"ok":true}');Exit;
       end;
       if SameText(Path,'/sticky/drag') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Drag(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
@@ -1219,21 +1238,21 @@ begin
         if SameText(Path,'/sticky/files') and SameText(ARequestInfo.Command,'GET') then begin
           var A:=TJSONArray.Create;
           if Files<>nil then for var L in Files do A.AddElement(TJSONObject.Create.AddPair('id',L.GetValue<string>('id'))
-            .AddPair('name',ExtractFileName(StringReplace(L.GetValue<string>('path'),'\','/',[rfReplaceAll])))
+            .AddPair('name',FileNameOnly(L.GetValue<string>('path')))
             .AddPair('path',L.GetValue<string>('path')).AddPair('local',TJSONBool.Create(L.GetValue<string>('platform')=TAppInfo.PlatformName)));
           Response:=TJSONObject.Create.AddPair('ok',TJSONBool.Create(True)).AddPair('files',A);SendJson(AResponseInfo,Response.ToJSON);Exit;
         end;
         var Link:TJSONValue:=nil;if Files<>nil then for var L in Files do if L.GetValue<string>('id')=P('linkId') then begin Link:=L;Break;end;
-        if Link=nil then raise Exception.Create('Dateiverknuepfung nicht gefunden.');
+        if Link=nil then raise Exception.Create(RSHttpServerDateiverknuepfungNichtGefunden);
         if SameText(Path,'/sticky/files') and SameText(ARequestInfo.Command,'DELETE') then begin FStickyWindows.Store.DeleteFileLink(ID,P('linkId'));SendJson(AResponseInfo,'{"ok":true}');Exit;end;
         var FilePath:=Link.GetValue<string>('path');var Available:=(Link.GetValue<string>('platform')=TAppInfo.PlatformName) and TFile.Exists(FilePath);
         if SameText(Path,'/sticky/files/check') and SameText(ARequestInfo.Command,'GET') then begin SendJson(AResponseInfo,'{"ok":true,"available":'+LowerCase(BoolToStr(Available,True))+'}');Exit;end;
         if SameText(Path,'/sticky/files/open') and SameText(ARequestInfo.Command,'POST') then begin
-          if not Available then raise Exception.Create('Datei ist auf diesem Geraet nicht erreichbar.');
+          if not Available then raise Exception.Create(RSHttpServerDateiIstAufDiesemGeraetNicht);
 {$IFDEF MSWINDOWS}
-          if ShellExecute(0,'open',PChar(FilePath),nil,nil,SW_SHOWNORMAL)<=32 then raise Exception.Create('Datei konnte nicht geoeffnet werden.');
+          if ShellExecute(0,'open',PChar(FilePath),nil,nil,SW_SHOWNORMAL)<=32 then raise Exception.Create(RSHttpServerDateiKonnteNichtGeoeffnetWerden);
 {$ELSEIF Defined(MACOS)}
-          if not TNSWorkspace.Wrap(TNSWorkspace.OCClass.sharedWorkspace).openURL(TNSURL.Wrap(TNSURL.OCClass.fileURLWithPath(StrToNSStr(FilePath)))) then raise Exception.Create('Datei konnte nicht geoeffnet werden.');
+          if not TNSWorkspace.Wrap(TNSWorkspace.OCClass.sharedWorkspace).openURL(TNSURL.Wrap(TNSURL.OCClass.fileURLWithPath(StrToNSStr(FilePath)))) then raise Exception.Create(RSHttpServerDateiKonnteNichtGeoeffnetWerden);
 {$ENDIF}
           SendJson(AResponseInfo,'{"ok":true}');Exit;
         end;
@@ -1244,24 +1263,33 @@ begin
         if ID='manager' then begin SendJson(AResponseInfo,'{"closeRequested":'+LowerCase(BoolToStr(S.CloseRequested,True))+'}');Exit;end;
         Doc:=FStickyWindows.Store.Get(ID);
         Response:=TJSONObject.Create.AddPair('state',S.State).AddPair('ready',TJSONBool.Create(S.Ready)).AddPair('closeRequested',TJSONBool.Create(S.CloseRequested))
-          .AddPair('closeRevision',TJSONNumber.Create(S.CloseRevision)).AddPair('filesRevision',TJSONNumber.Create(0)).AddPair('feedback',S.Feedback).AddPair('color',Doc.GetValue<string>('color'))
+          .AddPair('closeRevision',TJSONNumber.Create(S.CloseRevision)).AddPair('filesRevision',TJSONNumber.Create(S.FilesRevision)).AddPair('feedback',S.Feedback).AddPair('color',Doc.GetValue<string>('color'))
           .AddPair('supportsAppearance',TJSONBool.Create(True)).AddPair('opacity',TJSONNumber.Create(Doc.GetValue<Integer>('opacity',100))).AddPair('ghost',TJSONBool.Create(Doc.GetValue<Boolean>('ghost',False))).AddPair('supportsNativeImages',TJSONBool.Create(True)).AddPair('supportsPolicies',TJSONBool.Create(True)).AddPair('supportsPopup',TJSONBool.Create(True)).AddPair('popupExpanded',TJSONBool.Create(FStickyWindows.PopupExpanded(ID))).AddPair('windowWidth',TJSONNumber.Create(S.WindowWidth)).AddPair('windowHeight',TJSONNumber.Create(S.WindowHeight)).AddPair('policy',FStickyWindows.Store.Policy(ID)).AddPair('supportsCollapse',TJSONBool.Create(True)).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('borderless',TJSONBool.Create(True)).AddPair('topmost',TJSONBool.Create(Doc.GetValue<Boolean>('topmost'))).AddPair('sourceMailId',Doc.GetValue<string>('sourceMailId'))
+          .AddPair('attentionRevision',TJSONNumber.Create(S.AttentionRevision))
+          .AddPair('modifiedAt',Doc.GetValue<string>('modifiedUtc',''))
           .AddPair('identity',TJSONObject.Create.AddPair('mailNotesId',ID).AddPair('messageId','sticky:'+ID).AddPair('itemId','').AddPair('conversationId','')
             .AddPair('subject',Doc.GetValue<string>('title')).AddPair('senderName','').AddPair('senderAddress','').AddPair('mailDate',Doc.GetValue<string>('createdUtc')).AddPair('mailboxAddress',Doc.GetValue<string>('sourceMailbox')));
+        Response.AddPair('supportsTitleEditing', TJSONBool.Create(True));
+        Response.AddPair('supportsFileLinkPicker', TJSONBool.Create(True));
         SendJson(AResponseInfo,Response.ToJSON);Exit;
+      end;
+      if SameText(Path, '/sticky/file-picker') and SameText(ARequestInfo.Command, 'POST') then begin
+        FStickyWindows.PickFileLinks(ID, Token);
+        SendJson(AResponseInfo, '{"ok":true}');
+        Exit;
       end;
       if SameText(Path,'/sticky/image-picker') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.PickImage(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       if SameText(Path,'/sticky/ready') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Ready(ID,Token);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       if (SameText(Path,'/sticky/mail') or SameText(Path,'/sticky/mail-link')) and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.QueueMail(ID,P('url'));SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       if SameText(Path,'/sticky/options') and SameText(ARequestInfo.Command,'POST') then begin
-        Color:=P('color');var Top:=-1;if P('topmost')<>'' then begin if (P('topmost')<>'0') and (P('topmost')<>'1') then raise Exception.Create('Ungueltige Fensteroption.');Top:=StrToInt(P('topmost'));end;
+        Color:=P('color');var Top:=-1;if P('topmost')<>'' then begin if (P('topmost')<>'0') and (P('topmost')<>'1') then raise Exception.Create(RSHttpServerUngueltigeFensteroption);Top:=StrToInt(P('topmost'));end;
         var Opacity:=-1;var Ghost:=-1;
-        if P('opacity')<>'' then begin if not TryStrToInt(P('opacity'),Opacity) or (Opacity<10) or (Opacity>100) or (Opacity mod 10<>0) then raise Exception.Create('Ungueltige Deckkraft.');end;
-        if P('ghost')<>'' then begin if (P('ghost')<>'0') and (P('ghost')<>'1') then raise Exception.Create('Ungueltiger Ghostmode.');Ghost:=StrToInt(P('ghost'));end;
+        if P('opacity')<>'' then begin if not TryStrToInt(P('opacity'),Opacity) or (Opacity<10) or (Opacity>100) or (Opacity mod 10<>0) then raise Exception.Create(RSHttpServerUngueltigeDeckkraft);end;
+        if P('ghost')<>'' then begin if (P('ghost')<>'0') and (P('ghost')<>'1') then raise Exception.Create(RSHttpServerUngueltigerGhostmode);Ghost:=StrToInt(P('ghost'));end;
         FStickyWindows.Store.Options(ID,Color,Top,-1,Opacity,Ghost);FStickyWindows.Apply(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;
       end;
       if SameText(Path,'/sticky/delete') and SameText(ARequestInfo.Command,'POST') then begin
-        if ID='manager' then FStickyWindows.Remove(P('noteId')) else FStickyWindows.Remove(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;
+        if ID='manager' then DeleteStickyNote(P('noteId')) else DeleteStickyNote(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;
       end;
       if SameText(Path,'/sticky/image') and SameText(ARequestInfo.Command,'GET') then begin
         Image:=FStickyWindows.Store.Image(ID,P('imageId'));AResponseInfo.ContentType:=Image.MediaType;AResponseInfo.ContentStream:=TBytesStream.Create(Image.Data);AResponseInfo.FreeContentStream:=True;AResponseInfo.ResponseNo:=200;Exit;
@@ -1275,9 +1303,9 @@ begin
         SendJson(AResponseInfo,Response.ToJSON);Exit;
       end;
       if SameText(Path,'/sticky/note') and SameText(ARequestInfo.Command,'POST') then begin
-        if (ARequestInfo.PostStream=nil) or (ARequestInfo.PostStream.Size>24*1024*1024) then raise Exception.Create('Ungueltige oder zu grosse Haftnotiz.');
+        if (ARequestInfo.PostStream=nil) or (ARequestInfo.PostStream.Size>24*1024*1024) then raise Exception.Create(RSHttpServerUngueltigeOderZuGrosseHaftnotiz);
         ARequestInfo.PostStream.Position:=0;var Bytes:TBytes;SetLength(Bytes,ARequestInfo.PostStream.Size);if Length(Bytes)>0 then ARequestInfo.PostStream.ReadBuffer(Bytes,Length(Bytes));
-        Value:=TJSONObject.ParseJSONValue(TEncoding.UTF8.GetString(Bytes));if not (Value is TJSONObject) then begin Value.Free;raise Exception.Create('Ungueltige Haftnotiz-Daten.');end;Payload:=TJSONObject(Value);
+        Value:=TJSONObject.ParseJSONValue(TEncoding.UTF8.GetString(Bytes));if not (Value is TJSONObject) then begin Value.Free;raise Exception.Create(RSHttpServerUngueltigeHaftnotizDaten);end;Payload:=TJSONObject(Value);
         Response:=FStickyWindows.Store.Save(ID,Payload);SendJson(AResponseInfo,Response.ToJSON);Exit;
       end;
       if SameText(Path,'/sticky/external-open') and SameText(ARequestInfo.Command,'POST') then begin FEditorWindow.OpenExternal(P('url'));SendJson(AResponseInfo,'{"ok":true}');Exit;end;

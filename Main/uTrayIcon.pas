@@ -33,7 +33,11 @@ type
     ['{B461B6E4-B0A8-47D2-A8DC-536494CEAA3D}']
     procedure showAgentInfo; cdecl;
     procedure showStickyNotes; cdecl;
+    procedure newStickyNote; cdecl;
     procedure showStickyNote(sender:Pointer); cdecl;
+    procedure askDeleteStickyNote(sender: Pointer); cdecl;
+    procedure deleteStickyNoteYes; cdecl;
+    procedure deleteStickyNoteNo; cdecl;
     procedure menuWillOpen(menu:NSMenu); cdecl;
     procedure revealAgentInFinder; cdecl;
     procedure revealDatabaseInFinder; cdecl;
@@ -65,7 +69,11 @@ type
     constructor Create(const AOwner: TTrayIcon);
     procedure showAgentInfo; cdecl;
     procedure showStickyNotes; cdecl;
+    procedure newStickyNote; cdecl;
     procedure showStickyNote(sender:Pointer); cdecl;
+    procedure askDeleteStickyNote(sender: Pointer); cdecl;
+    procedure deleteStickyNoteYes; cdecl;
+    procedure deleteStickyNoteNo; cdecl;
     procedure menuWillOpen(menu:NSMenu); cdecl;
     procedure revealAgentInFinder; cdecl;
     procedure revealDatabaseInFinder; cdecl;
@@ -104,6 +112,8 @@ type
     FWindowHandle: HWND;
     FPopupMenu: HMENU;
     FStickyMenu:HMENU;FStickyMenuIDs:TArray<string>;
+    FStickyMenuTitles: TArray<string>;
+    FTrayMenuPoint: TPoint;
     FStickyMenuHints:TArray<string>;FStickyHint:THintWindow;FStickyHintText:string;
     FUseLightInk: Boolean;
     FIconHandle: HICON;
@@ -157,6 +167,7 @@ type
     FMenuHandler: TMacMenuHandler;
     FInfoWindow: NSWindow;
     FRestoreResultWindow: NSWindow;
+    FPendingStickyDelete: string;
     FHttpServer: THttpServer;
     FDatabaseLink: NSButton;
     FBackupDirectoryLink: NSButton;
@@ -180,7 +191,8 @@ type
     procedure RestoreDatabaseBackup;
     procedure ChooseRestoreBackup;
     procedure ShowRestoreResult(const ATitle, AText: string;
-      const AAskRestart: Boolean; const AConfirmOverwrite: Boolean = False);
+      const AAskRestart: Boolean; const AConfirmOverwrite: Boolean = False;
+      const AConfirmStickyDelete: Boolean = False);
     procedure CloseRestoreResult;
     procedure RestartAfterRestore;
     procedure ChangeBackupDirectory;
@@ -199,7 +211,7 @@ type
 {$ENDIF}
   public
 {$IF Defined(MAILNOTES_STICKY_TEST)}
-    class function TestStickyMenu(Server:THttpServer;const ID:string;WasVisible:Boolean=False):Boolean;static;
+    class function TestStickyMenu(Server:THttpServer;const ID:string;WasVisible:Boolean=False;const ExpectedCaption:string=''):Boolean;static;
 {$ENDIF}
 {$IF Defined(MSWINDOWS)}
     class procedure RequestRunningInstanceShutdown; static;
@@ -221,7 +233,7 @@ type
 implementation
 
 uses
-  System.SysUtils, System.JSON, System.DateUtils,
+  uAgentText, System.SysUtils, System.JSON, System.DateUtils,
   System.IOUtils,
   uAppPaths, uIconAppearance, uDiagnostics
 {$IF Defined(MSWINDOWS)}
@@ -266,13 +278,17 @@ begin
 end;
 {$ENDIF}
 const MENU_STICKY_NOTES = 1038;
+{$IFDEF MSWINDOWS}
+const MENU_NEW_STICKY_NOTE = 1040;
+const MENU_DELETE_STICKY_FIRST = 35000;
+{$ENDIF}
 
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
 procedure StickyMenuText(Note:TJSONValue;out Caption,HintText:string);
 const Days:array[1..7] of string=('So.','Mo.','Di.','Mi.','Do.','Fr.','Sa.');
 var Title,Stamp:string;UTC,Local:TDateTime;Policy:TJSONObject;
 begin
-  Title:=Trim(Note.GetValue<string>('title',''));if Title='' then Title:='Haftnotiz';
+  Title:=Trim(Note.GetValue<string>('title',''));if Title='' then Title:=RSStickyNote;
   HintText:=Title;
   Caption:=Title.Replace(#13,' ').Replace(#10,' ').Replace(#9,' ');
   if Length(Caption)>40 then begin
@@ -281,7 +297,7 @@ begin
     Caption:=TrimRight(Caption)+#$2026;
   end;
   if Note.GetValue<Boolean>('ghost',False) then begin
-    Caption:=#$25C7+' '+Caption;HintText:=HintText+sLineBreak+'Ghostmode – zum Zurückholen auswählen';
+    Caption:=#$25C7+' '+Caption;HintText:=HintText+sLineBreak+RSTrayIconGhostmodeZumZuruckholenAuswahlen;
   end;
   Policy:=Note.GetValue<TJSONObject>('policy',nil);
   if Policy<>nil then begin
@@ -292,11 +308,11 @@ begin
       else Stamp:=FormatDateTime('dd.mm.',Local);
       Caption:=Caption+' ('+Stamp+', '+FormatDateTime('hh:nn',Local)+')';
       // U+FE0E explicitly requests monochrome text rather than a coloured emoji.
-      HintText:=HintText+sLineBreak+#$23F0+#$FE0E+' Aufwecken: '+Days[DayOfWeek(Local)]+', '+FormatDateTime('dd.mm.yyyy, hh:nn',Local)+' Uhr';
+      HintText:=HintText+sLineBreak+#$23F0+#$FE0E+Format(RSStickyWakeTime, [Days[DayOfWeek(Local)], FormatDateTime('dd.mm.yyyy, hh:nn',Local)]);
     end;
   end;
   if Note.GetValue<Boolean>('visible',False) and not Note.GetValue<Boolean>('displayed',False) then begin
-    Caption:=Caption+' (wartet)';HintText:=HintText+sLineBreak+'Wartet auf zugeordnetes Fenster';
+    Caption:=Caption+RSStickyWaitingSuffix;HintText:=HintText+sLineBreak+RSWaitingForWindow;
   end;
 end;
 {$ENDIF}
@@ -304,37 +320,72 @@ end;
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
 procedure TTrayIcon.RefreshStickyMenu;
 var Notes:TJSONArray;Caption,ID,HintText:string;
-{$IFDEF MSWINDOWS}var Flags:UINT;{$ELSE}var Item:NSMenuItem;{$ENDIF}
+{$IFDEF MSWINDOWS}
+var Flags: UINT; DeleteMenuItems: HMENU;
+{$ELSE}
+var Item, DeleteItem: NSMenuItem; DeleteMenuItems: NSMenu;
+{$ENDIF}
 begin
 {$IFDEF MSWINDOWS}  if FStickyMenu=0 then Exit;
-  while GetMenuItemCount(FStickyMenu)>0 do DeleteMenu(FStickyMenu,0,MF_BYPOSITION);FStickyMenuIDs:=nil;FStickyMenuHints:=nil;
+  while GetMenuItemCount(FStickyMenu)>0 do DeleteMenu(FStickyMenu,0,MF_BYPOSITION);FStickyMenuIDs:=nil;FStickyMenuHints:=nil;FStickyMenuTitles:=nil;
 {$ELSE}  if FStickyMenu=nil then Exit;FStickyMenu.removeAllItems;{$ENDIF}
 
   Notes:=nil;
+{$IFDEF MSWINDOWS}DeleteMenuItems := 0;{$ELSE}DeleteMenuItems := nil;{$ENDIF}
   try
     if FHttpServer<>nil then Notes:=FHttpServer.StickyNotesList;
+    if (Notes <> nil) and (Notes.Count > 0) then begin
+{$IFDEF MSWINDOWS}
+      DeleteMenuItems := CreatePopupMenu;
+{$ELSE}
+      DeleteMenuItems := TNSMenu.Wrap(TNSMenu.Alloc.initWithTitle(StrToNSStr(RSDeleteMenu)));
+      DeleteMenuItems.setAutoenablesItems(False);
+{$ENDIF}
+    end;
     if (Notes=nil) or (Notes.Count=0) then begin
-{$IFDEF MSWINDOWS}AppendMenu(FStickyMenu,MF_STRING or MF_GRAYED,0,'Keine Haftnotizen');
-{$ELSE}Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr('Keine Haftnotizen'),nil,StrToNSStr('')));Item.setEnabled(False);FStickyMenu.addItem(Item);Item.release;{$ENDIF}
+{$IFDEF MSWINDOWS}AppendMenu(FStickyMenu,MF_STRING or MF_GRAYED,0,PChar(RSNoStickyNotes));
+{$ELSE}Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr(RSNoStickyNotes),nil,StrToNSStr('')));Item.setEnabled(False);FStickyMenu.addItem(Item);Item.release;{$ENDIF}
     end else for var Note in Notes do begin
       StickyMenuText(Note,Caption,HintText);ID:=Note.GetValue<string>('id');
 {$IFDEF MSWINDOWS}
       if Length(FStickyMenuIDs)>=5000 then Break;Flags:=MF_STRING;if Note.GetValue<Boolean>('visible',False) then Flags:=Flags or MF_CHECKED;
-      AppendMenu(FStickyMenu,Flags,30000+Length(FStickyMenuIDs),PChar(Caption.Replace('&','&&')));FStickyMenuIDs:=FStickyMenuIDs+[ID];FStickyMenuHints:=FStickyMenuHints+[HintText];
+      AppendMenu(FStickyMenu,Flags,30000+Length(FStickyMenuIDs),PChar(Caption.Replace('&','&&')));
+      if DeleteMenuItems <> 0 then
+        AppendMenu(DeleteMenuItems, MF_STRING, MENU_DELETE_STICKY_FIRST + Length(FStickyMenuIDs), PChar(Caption.Replace('&','&&')));
+      FStickyMenuIDs:=FStickyMenuIDs+[ID];FStickyMenuHints:=FStickyMenuHints+[HintText];
+      FStickyMenuTitles := FStickyMenuTitles + [Note.GetValue<string>('title', RSStickyNote)];
 {$ELSE}
       Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr(Caption),sel_getUid('showStickyNote:'),StrToNSStr('')));
       Item.setToolTip(StrToNSStr(HintText));
       Item.setTarget(FMenuHandler.GetObjectID);Item.setRepresentedObject((StrToNSStr(ID) as ILocalObject).GetObjectID);
       if Note.GetValue<Boolean>('visible',False) then Item.setState(1) else Item.setState(0);
       FStickyMenu.addItem(Item);Item.release;
+
+      DeleteItem := TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr(Caption),
+        sel_getUid('askDeleteStickyNote:'), StrToNSStr('')));
+      DeleteItem.setTarget(FMenuHandler.GetObjectID);
+      DeleteItem.setRepresentedObject((StrToNSStr(ID) as ILocalObject).GetObjectID);
+      DeleteItem.setToolTip(StrToNSStr(HintText));
+      DeleteMenuItems.addItem(DeleteItem);
+      DeleteItem.release;
 {$ENDIF}
     end;
   except on E:Exception do TMNDiagnostics.Error('StickyMenu',E.Message);end;
   Notes.Free;
 {$IFDEF MSWINDOWS}
-  AppendMenu(FStickyMenu,MF_SEPARATOR,0,nil);AppendMenu(FStickyMenu,MF_STRING,MENU_STICKY_NOTES,'Verwalten ...');
+  AppendMenu(FStickyMenu, MF_SEPARATOR, 0, nil);
+  if DeleteMenuItems <> 0 then
+    AppendMenu(FStickyMenu, MF_POPUP, NativeUInt(DeleteMenuItems), PChar(RSDeleteMenu));
+  AppendMenu(FStickyMenu, MF_STRING, MENU_STICKY_NOTES, 'Verwalten ...');
 {$ELSE}
   FStickyMenu.addItem(TNSMenuItem.Wrap(TNSMenuItem.OCClass.separatorItem));
+  if DeleteMenuItems <> nil then begin
+    Item := TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr(RSDeleteMenu), nil, StrToNSStr('')));
+    Item.setSubmenu(DeleteMenuItems);
+    FStickyMenu.addItem(Item);
+    Item.release;
+    DeleteMenuItems.release;
+  end;
   Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr('Verwalten ...'),sel_getUid('showStickyNotes'),StrToNSStr('')));
   Item.setTarget(FMenuHandler.GetObjectID);FStickyMenu.addItem(Item);Item.release;
 {$ENDIF}
@@ -342,8 +393,9 @@ end;
 {$ENDIF}
 
 {$IF Defined(MAILNOTES_STICKY_TEST)}
-class function TTrayIcon.TestStickyMenu(Server:THttpServer;const ID:string;WasVisible:Boolean):Boolean;
+class function TTrayIcon.TestStickyMenu(Server:THttpServer;const ID:string;WasVisible:Boolean;const ExpectedCaption:string):Boolean;
 var Tray:TTrayIcon;TestNote:TJSONObject;Caption,HintText:string;Local:TDateTime;
+{$IFDEF MSWINDOWS}var MenuCaption: array[0..255] of Char;{$ENDIF}
 begin
   TestNote:=TJSONObject.Create.AddPair('title',StringOfChar('X',90)).AddPair('visible',TJSONBool.Create(True)).AddPair('displayed',TJSONBool.Create(False))
     .AddPair('policy',TJSONObject.Create.AddPair('reminderUtc','2026-12-14T08:00:00Z'));
@@ -365,18 +417,33 @@ begin
     Tray.RefreshStickyMenu;
     Result:=(Length(Tray.FStickyMenuIDs)=1) and (Tray.FStickyMenuIDs[0]=ID) and
       (((GetMenuState(Tray.FStickyMenu,0,MF_BYPOSITION) and MF_CHECKED)<>0)=WasVisible);
+    if Result and (ExpectedCaption <> '') then begin
+      GetMenuString(Tray.FStickyMenu, 0, @MenuCaption[0], Length(MenuCaption), MF_BYPOSITION);
+      Result := string(PChar(@MenuCaption[0])) = ExpectedCaption;
+    end;
+    if Result then begin
+      var DeleteMenuItems := GetSubMenu(Tray.FStickyMenu, 2);
+      Result := (DeleteMenuItems <> 0) and (GetMenuItemCount(DeleteMenuItems) = 1) and
+        (GetMenuItemID(DeleteMenuItems, 0) = MENU_DELETE_STICKY_FIRST);
+    end;
     if Result then Tray.ExecuteMenuCommand(30000);
 {$ELSE}
     Tray.FMenuHandler:=TMacMenuHandler.Create(Tray);
-    Tray.FStickyMenu:=TNSMenu.Wrap(TNSMenu.Alloc.initWithTitle(StrToNSStr('Haftnotizen')));
+    Tray.FStickyMenu:=TNSMenu.Wrap(TNSMenu.Alloc.initWithTitle(StrToNSStr(RSStickyNotes)));
     Tray.FStickyMenu.setAutoenablesItems(False);
     TStickyMenuDelegateTarget.Wrap((Tray.FStickyMenu as ILocalObject).GetObjectID).setMenuDelegate(Tray.FMenuHandler.GetObjectID);
     Tray.FMenuHandler.menuWillOpen(Tray.FStickyMenu);
-    Result:=(Tray.FStickyMenu.numberOfItems=3) and
+    Result:=(Tray.FStickyMenu.numberOfItems=4) and
       (NSStrToStr(TNSString.Wrap(Tray.FStickyMenu.itemAtIndex(0).representedObject))=ID) and
       (Length(NSStrToStr(Tray.FStickyMenu.itemAtIndex(0).title))<80) and
+      ((ExpectedCaption='') or (NSStrToStr(Tray.FStickyMenu.itemAtIndex(0).title)=ExpectedCaption)) and
       (NSStrToStr(Tray.FStickyMenu.itemAtIndex(0).toolTip)<>'') and
       ((Tray.FStickyMenu.itemAtIndex(0).state<>0)=WasVisible);
+    if Result then begin
+      var DeleteMenuItems := Tray.FStickyMenu.itemAtIndex(2).submenu;
+      Result := (DeleteMenuItems <> nil) and (DeleteMenuItems.numberOfItems = 1) and
+        (NSStrToStr(TNSString.Wrap(DeleteMenuItems.itemAtIndex(0).representedObject)) = ID);
+    end;
     if Result then Tray.FStickyMenu.performActionForItemAtIndex(0);
 {$ENDIF}
   finally
@@ -402,13 +469,13 @@ end;
 
 procedure TTrayIcon.ShowReminderNotification(const Count: Integer);
 begin
-  if Count=1 then ShowNotification('Eine Wiedervorlage ist f'+WideChar($00E4)+'llig.')
-  else ShowNotification(IntToStr(Count)+' Wiedervorlagen sind f'+WideChar($00E4)+'llig.');
+  if Count=1 then ShowNotification(RSReminderDueOne)
+  else ShowNotification(Format(RSReminderDueMany, [Count]));
 end;
 procedure TTrayIcon.ShowStickyReminderNotification(const Count:Integer);
 begin
-  if Count=1 then ShowNotification('Eine Desktop-Notiz erinnert Dich.')
-  else ShowNotification(IntToStr(Count)+' Desktop-Notizen erinnern Dich.');
+  if Count=1 then ShowNotification(RSTrayIconEineDesktopNotizErinnertDich)
+  else ShowNotification(Format(RSStickyReminderMany, [Count]));
 end;
 procedure TTrayIcon.ShowNotification(const Text:string);
 {$IF Defined(MSWINDOWS)}var Data:TNotifyIconData;
@@ -452,6 +519,7 @@ const
   WM_MAILNOTES_TRAY = WM_APP + 117;
   WM_MAILNOTES_UPDATE_RESULT = WM_APP + 118;
   WM_MAILNOTES_GRAPH_SIGNIN = WM_APP + 119;
+  WM_MAILNOTES_REOPEN_STICKIES = WM_APP + 120;
 
   TIMER_AUTO_UPDATE = 2001;
   TIMER_APPEARANCE = 2002;
@@ -600,6 +668,16 @@ begin
   end;
 
   case Message.Msg of
+    WM_MAILNOTES_REOPEN_STICKIES:
+      begin
+        RefreshStickyMenu;
+        SetForegroundWindow(FWindowHandle);
+        TrackPopupMenu(FStickyMenu, TPM_RIGHTBUTTON or TPM_BOTTOMALIGN or TPM_LEFTALIGN,
+          FTrayMenuPoint.X, FTrayMenuPoint.Y, 0, FWindowHandle, nil);
+        PostMessage(FWindowHandle, WM_NULL, 0, 0);
+        Message.Result := 0;
+        Exit;
+      end;
     WM_MENUSELECT:
       begin
         KillTimer(FWindowHandle,1039);if FStickyHint<>nil then FStickyHint.ReleaseHandle;
@@ -682,27 +760,28 @@ begin
   AppendMenu(FPopupMenu, MF_STRING or MF_GRAYED, MENU_STATUS, PChar(StatusText));
   AppendMenu(FPopupMenu, MF_STRING, MENU_SHOW_STATUS,
     PChar('MailNotes Agent v' + TAppInfo.Version));
-  FStickyMenu:=CreatePopupMenu;AppendMenu(FPopupMenu,MF_POPUP,NativeUInt(FStickyMenu),'Haftnotizen');
-  AppendMenu(FPopupMenu, MF_STRING, MENU_CHECK_UPDATES, 'Nach Updates suchen...');
+  AppendMenu(FPopupMenu, MF_STRING, MENU_NEW_STICKY_NOTE, PChar(RSNewStickyNote));
+  FStickyMenu:=CreatePopupMenu;AppendMenu(FPopupMenu,MF_POPUP,NativeUInt(FStickyMenu),PChar(RSStickyNotes));
+  AppendMenu(FPopupMenu, MF_STRING, MENU_CHECK_UPDATES, PChar(RSTrayIconNachUpdatesSuchen));
   AppendMenu(FPopupMenu, MF_SEPARATOR, 0, nil);
-  AppendMenu(FPopupMenu, MF_STRING, MENU_OPEN_DATA, 'Datenordner ' + WideChar($00F6) + 'ffnen');
-  AppendMenu(FPopupMenu, MF_STRING, MENU_OPEN_LOG, 'Logdatei ' + WideChar($00F6) + 'ffnen');
-  AppendMenu(FPopupMenu, MF_STRING, MENU_CHANGE_DATABASE, 'Datenbankpfad ' + WideChar($00E4) + 'ndern...');
+  AppendMenu(FPopupMenu, MF_STRING, MENU_OPEN_DATA, PChar(RSOpenDataDirectory));
+  AppendMenu(FPopupMenu, MF_STRING, MENU_OPEN_LOG, PChar(RSOpenLogFile));
+  AppendMenu(FPopupMenu, MF_STRING, MENU_CHANGE_DATABASE, PChar(RSChangeDatabasePath));
   AppendMenu(FPopupMenu, MF_SEPARATOR, 0, nil);
-  AppendMenu(FPopupMenu, MF_STRING, MENU_GRAPH_SIGN_IN, 'Microsoft Graph anmelden...');
+  AppendMenu(FPopupMenu, MF_STRING, MENU_GRAPH_SIGN_IN, PChar(RSTrayIconMicrosoftGraphAnmelden));
   AppendMenu(FPopupMenu, MF_SEPARATOR, 0, nil);
-  AppendMenu(FPopupMenu, MF_STRING, MENU_BACKUP_DATABASE, 'Datenbank sichern ...');
-  AppendMenu(FPopupMenu, MF_STRING, MENU_RESTORE_DATABASE, 'Datenbank wiederherstellen ...');
-  AppendMenu(FPopupMenu, MF_STRING, MENU_CHANGE_BACKUP_DIRECTORY, 'Backup-Ziel ' + WideChar($00E4) + 'ndern ...');
+  AppendMenu(FPopupMenu, MF_STRING, MENU_BACKUP_DATABASE, PChar(RSTrayIconDatenbankSichern));
+  AppendMenu(FPopupMenu, MF_STRING, MENU_RESTORE_DATABASE, PChar(RSTrayIconDatenbankWiederherstellen));
+  AppendMenu(FPopupMenu, MF_STRING, MENU_CHANGE_BACKUP_DIRECTORY, PChar(RSChangeBackupDirectory));
 
   FBackupAutoMenu := CreatePopupMenu;
   if FBackupAutoMenu = 0 then
     RaiseLastOSError;
-  AppendMenu(FPopupMenu, MF_POPUP, NativeUInt(FBackupAutoMenu), 'Automatisches Backup');
+  AppendMenu(FPopupMenu, MF_POPUP, NativeUInt(FBackupAutoMenu), PChar(RSTrayIconAutomatischesBackup));
   UpdateAutoBackupMenu;
 
   AppendMenu(FPopupMenu, MF_SEPARATOR, 0, nil);
-  AppendMenu(FPopupMenu, MF_STRING, MENU_EXIT, 'MailNotes Agent beenden');
+  AppendMenu(FPopupMenu, MF_STRING, MENU_EXIT, PChar(RSTrayIconMailNotesAgentBeenden));
 end;
 
 
@@ -792,7 +871,7 @@ begin
 
   StrPLCopy(
     NotifyData.szTip,
-    PChar('MailNotes Agent - ' + StatusText),
+    PChar(RSTrayIconMailNotesAgent + StatusText),
     Length(NotifyData.szTip) - 1
   );
 
@@ -817,12 +896,12 @@ begin
   if (BackupDirectory <> '') and TDirectory.Exists(BackupDirectory) then
     ModifyMenu(
       FPopupMenu, MENU_BACKUP_DATABASE, MF_BYCOMMAND or MF_STRING,
-      MENU_BACKUP_DATABASE, 'Datenbank sichern'
+      MENU_BACKUP_DATABASE, PChar(RSTrayIconDatenbankSichern2)
     )
   else
     ModifyMenu(
       FPopupMenu, MENU_BACKUP_DATABASE, MF_BYCOMMAND or MF_STRING,
-      MENU_BACKUP_DATABASE, 'Datenbank sichern ...'
+      MENU_BACKUP_DATABASE, PChar(RSTrayIconDatenbankSichern)
     );
 
   UpdateUpdateMenu;
@@ -835,6 +914,7 @@ var
 begin
   RefreshStickyMenu;
   GetCursorPos(CursorPosition);
+  FTrayMenuPoint := CursorPosition;
   SetForegroundWindow(FWindowHandle);
 
   TrackPopupMenu(
@@ -853,10 +933,34 @@ end;
 
 procedure TTrayIcon.ExecuteMenuCommand(const CommandID: NativeUInt);
 begin
+  if (CommandID >= MENU_DELETE_STICKY_FIRST) and
+     (CommandID < MENU_DELETE_STICKY_FIRST + NativeUInt(Length(FStickyMenuIDs))) then begin
+    var Index := CommandID - MENU_DELETE_STICKY_FIRST;
+    var ID := FStickyMenuIDs[Index];
+    var Prompt := Format(RSDeleteStickyPrompt, [FStickyMenuTitles[Index]]);
+    if MessageBox(FWindowHandle, PChar(Prompt), PChar(RSTrayIconHaftnotizLoschen),
+       MB_YESNO or MB_ICONWARNING or MB_DEFBUTTON2) = IDYES then begin
+      try
+        FHttpServer.DeleteStickyNote(ID);
+      except
+        on E: Exception do MessageBox(FWindowHandle, PChar(E.Message),
+          PChar(RSTrayIconHaftnotizKonnteNichtGeloschtWerden), MB_OK or MB_ICONERROR);
+      end;
+    end;
+    PostMessage(FWindowHandle, WM_MAILNOTES_REOPEN_STICKIES, 0, 0);
+    Exit;
+  end;
   if (CommandID>=30000) and (CommandID<30000+NativeUInt(Length(FStickyMenuIDs))) then begin
     try FHttpServer.ToggleStickyNote(FStickyMenuIDs[CommandID-30000]);except on E:Exception do TMNDiagnostics.Error('StickyMenu',E.Message);end;Exit;
   end;
   case CommandID of
+    MENU_NEW_STICKY_NOTE:
+      try
+        FHttpServer.OpenNewStickyNote;
+      except
+        on E: Exception do MessageBox(FWindowHandle, PChar(E.Message),
+          PChar(RSTrayIconHaftnotizKannNichtErstelltWerden), MB_OK or MB_ICONERROR);
+      end;
     MENU_STICKY_NOTES:
       FHttpServer.OpenStickyManager;
     MENU_SHOW_STATUS:
@@ -956,7 +1060,7 @@ begin
   Flags := MF_STRING;
   if Selected = 0 then
     Flags := Flags or MF_CHECKED;
-  AppendMenu(FBackupAutoMenu, Flags, MENU_BACKUP_AUTO_OFF, 'Aus');
+  AppendMenu(FBackupAutoMenu, Flags, MENU_BACKUP_AUTO_OFF, PChar(RSTrayIconAus));
 end;
 
 function TTrayIcon.SelectBackupDirectory(out ADirectory: string): Boolean;
@@ -997,7 +1101,7 @@ begin
   TAppPaths.SetBackupDirectory(DirectoryName);
   UpdateTrayIcon;
   MessageBoxW(FWindowHandle, PWideChar(DirectoryName),
-    'Backup-Ziel gespeichert', MB_OK or MB_ICONINFORMATION);
+    PChar(RSTrayIconBackupZielGespeichert), MB_OK or MB_ICONINFORMATION);
 end;
 
 procedure TTrayIcon.QueueGraphSignIn;
@@ -1025,8 +1129,8 @@ begin
       if ErrorText = '' then
         ErrorText := AuthResult.Error;
       if ErrorText = '' then
-        ErrorText := 'Die Microsoft-Graph-Anmeldung wurde abgebrochen oder ist abgelaufen.';
-      MessageBox(FWindowHandle, PChar(ErrorText), 'MailNotes - Microsoft Graph',
+        ErrorText := RSTrayIconDieMicrosoftGraphAnmeldungWurdeAbgebrochen;
+      MessageBox(FWindowHandle, PChar(ErrorText), PChar(RSTrayIconMailNotesMicrosoftGraph),
         MB_OK or MB_ICONWARNING);
       Exit;
     end;
@@ -1034,16 +1138,16 @@ begin
     if not TGraphAuth.ExchangeAuthorizationCode(
       AuthResult.AuthorizationCode, Verifier, Tokens, ErrorText) then
     begin
-      MessageBox(FWindowHandle, PChar('Die Graph-Anmeldung konnte nicht abgeschlossen werden.' +
-        sLineBreak + sLineBreak + ErrorText), 'MailNotes - Microsoft Graph',
+      MessageBox(FWindowHandle, PChar(RSTrayIconDieGraphAnmeldungKonnteNichtAbgeschlossen +
+        sLineBreak + sLineBreak + ErrorText), PChar(RSTrayIconMailNotesMicrosoftGraph),
         MB_OK or MB_ICONERROR);
       Exit;
     end;
 
     if not TGraphAuth.GetMe(Tokens.AccessToken, UserInfo, ErrorText) then
     begin
-      MessageBox(FWindowHandle, PChar('Das angemeldete Graph-Konto konnte nicht ermittelt werden.' +
-        sLineBreak + sLineBreak + ErrorText), 'MailNotes - Microsoft Graph',
+      MessageBox(FWindowHandle, PChar(RSTrayIconDasAngemeldeteGraphKontoKonnteNicht +
+        sLineBreak + sLineBreak + ErrorText), PChar(RSTrayIconMailNotesMicrosoftGraph),
         MB_OK or MB_ICONERROR);
       Exit;
     end;
@@ -1056,15 +1160,15 @@ begin
     begin
       MessageBox(FWindowHandle,
         'Microsoft Graph hat keine Mailadresse f' + WideChar($00FC) + 'r das angemeldete Konto geliefert.',
-        'MailNotes - Microsoft Graph', MB_OK or MB_ICONERROR);
+        PChar(RSTrayIconMailNotesMicrosoftGraph), MB_OK or MB_ICONERROR);
       Exit;
     end;
 
     if Tokens.RefreshToken = '' then
     begin
       MessageBox(FWindowHandle,
-        'Microsoft Graph hat kein Refresh-Token geliefert.',
-        'MailNotes - Microsoft Graph', MB_OK or MB_ICONERROR);
+        PChar(RSTrayIconMicrosoftGraphHatKeinRefreshToken),
+        PChar(RSTrayIconMailNotesMicrosoftGraph), MB_OK or MB_ICONERROR);
       Exit;
     end;
 
@@ -1084,13 +1188,13 @@ begin
     MessageBox(FWindowHandle,
       PChar('Microsoft Graph ist jetzt f' + WideChar($00FC) + 'r ' +
         MailboxAddress + ' eingerichtet.'),
-      'MailNotes - Microsoft Graph', MB_OK or MB_ICONINFORMATION);
+      PChar(RSTrayIconMailNotesMicrosoftGraph), MB_OK or MB_ICONINFORMATION);
   except
     on E: Exception do
       MessageBox(FWindowHandle,
-        PChar('Microsoft Graph konnte nicht eingerichtet werden.' +
+        PChar(RSTrayIconMicrosoftGraphKonnteNichtEingerichtetWerden +
           sLineBreak + sLineBreak + E.Message),
-        'MailNotes - Microsoft Graph', MB_OK or MB_ICONERROR);
+        PChar(RSTrayIconMailNotesMicrosoftGraph), MB_OK or MB_ICONERROR);
   end;
 end;
 
@@ -1116,7 +1220,7 @@ begin
     BackupFile := FHttpServer.CreateDatabaseBackup(DirectoryName);
     MessageBoxW(FWindowHandle,
       PWideChar('Backup erfolgreich:' + sLineBreak + sLineBreak + BackupFile),
-      'MailNotes Backup', MB_OK or MB_ICONINFORMATION);
+      PChar(RSTrayIconMailNotesBackup), MB_OK or MB_ICONINFORMATION);
   except
     on E: Exception do
       MessageBoxW(FWindowHandle, PWideChar(E.Message), 'Backup fehlgeschlagen',
@@ -1132,9 +1236,9 @@ var
 begin
   if FHttpServer = nil then Exit;
   if MessageBoxW(FWindowHandle,
-    'Die aktuelle Datenbank wird durch eine Sicherung ersetzt.' + sLineBreak +
-    'Bitte schliessen Sie vorher alle MailNotes-Add-in-Fenster.' + sLineBreak +
-    'Möchten Sie fortfahren?', 'MailNotes - Datenbank wiederherstellen',
+    PChar(RSTrayIconDieAktuelleDatenbankWirdDurchEine + sLineBreak +
+    RSTrayIconBitteSchliessenSieVorherAlleMailNotes + sLineBreak +
+    RSTrayIconMochtenSieFortfahren), PChar(RSTrayIconMailNotesDatenbankWiederherstellen),
     MB_YESNO or MB_ICONWARNING or MB_DEFBUTTON2) <> IDYES then Exit;
 
   FillChar(Dialog, SizeOf(Dialog), 0);
@@ -1155,9 +1259,9 @@ begin
   try
     FHttpServer.RestoreDatabaseBackup(SelectedFile);
     if MessageBoxW(FWindowHandle,
-      'Datenbank wurde wiederhergestellt.' + sLineBreak +
-      'MailNotesAgent jetzt neu starten? (Empfohlen)',
-      'MailNotes Restore', MB_YESNO or MB_ICONINFORMATION or MB_DEFBUTTON1) = IDYES then
+      PChar(RSTrayIconDatenbankWurdeWiederhergestellt + sLineBreak +
+      RSTrayIconMailNotesAgentJetztNeuStartenEmpfohlen),
+      PChar(RSTrayIconMailNotesRestore), MB_YESNO or MB_ICONINFORMATION or MB_DEFBUTTON1) = IDYES then
     begin
       FRestartRequested := True;
       PostQuitMessage(0);
@@ -1165,7 +1269,7 @@ begin
   except
     on E: Exception do
       MessageBoxW(FWindowHandle, PWideChar(E.Message),
-        'Wiederherstellung fehlgeschlagen', MB_OK or MB_ICONERROR);
+        PChar(RSTrayIconWiederherstellungFehlgeschlagen), MB_OK or MB_ICONERROR);
   end;
 end;
 
@@ -1187,7 +1291,7 @@ begin
     MessageBoxW(
       FWindowHandle,
       'Der HTTP-Server ist nicht verf' + WideChar($00FC) + 'gbar.',
-      'Datenbankpfad kann nicht geändert werden',
+      PChar(RSTrayIconDatenbankpfadKannNichtGeandertWerden),
       MB_OK or MB_ICONERROR
     );
     Exit;
@@ -1239,7 +1343,7 @@ begin
     MessageBoxW(
       FWindowHandle,
       PWideChar(InfoText + sLineBreak + sLineBreak + NewPath),
-      'Datenbankpfad aktualisiert',
+      PChar(RSTrayIconDatenbankpfadAktualisiert),
       MB_OK or MB_ICONINFORMATION
     );
   except
@@ -1247,7 +1351,7 @@ begin
       MessageBoxW(
         FWindowHandle,
         PWideChar(E.Message),
-        'Datenbankpfad konnte nicht geändert werden',
+        PChar(RSTrayIconDatenbankpfadKonnteNichtGeandertWerden),
         MB_OK or MB_ICONERROR
       );
   end;
@@ -1294,8 +1398,8 @@ begin
     MessageBoxW(
       FWindowHandle,
       PWideChar('MailNotes Agent ist aktuell.' + sLineBreak + sLineBreak +
-        'Installierte Version: ' + CheckResult.CurrentVersion + sLineBreak +
-        'Aktuelle Version: ' + CheckResult.LatestVersion),
+        RSTrayIconInstallierteVersion + CheckResult.CurrentVersion + sLineBreak +
+        RSTrayIconAktuelleVersion + CheckResult.LatestVersion),
       'MailNotes Agent',
       MB_OK or MB_ICONINFORMATION
     );
@@ -1314,8 +1418,8 @@ begin
       FWindowHandle,
       PWideChar('Eine neue Version ist verfügbar.' + sLineBreak + sLineBreak +
         'Installiert: ' + CheckResult.CurrentVersion + sLineBreak +
-        'Verfügbar: ' + CheckResult.LatestVersion + sLineBreak + sLineBreak +
-        'Soll das Setup jetzt heruntergeladen werden?'),
+        RSTrayIconVerfugbar + CheckResult.LatestVersion + sLineBreak + sLineBreak +
+        RSTrayIconSollDasSetupJetztHeruntergeladenWerden),
       'MailNotes Agent',
       MB_YESNO or MB_ICONINFORMATION or MB_DEFBUTTON1
     );
@@ -1335,7 +1439,7 @@ begin
       FWindowHandle,
       PWideChar('Das Setup ist bereit:' + sLineBreak +
         InstallerFile + sLineBreak + sLineBreak +
-        'Soll es jetzt gestartet werden?'),
+        RSTrayIconSollEsJetztGestartetWerden),
       'MailNotes Agent',
       MB_YESNO or MB_ICONINFORMATION or MB_DEFBUTTON1
     );
@@ -1471,8 +1575,8 @@ begin
   Answer := MessageBoxW(
     FWindowHandle,
     PWideChar('MailNotes Agent ' + CheckResult.LatestVersion +
-      ' wurde heruntergeladen.' + sLineBreak + sLineBreak +
-      'Soll das Update jetzt installiert werden?'),
+      RSTrayIconWurdeHeruntergeladen + sLineBreak + sLineBreak +
+      RSTrayIconSollDasUpdateJetztInstalliertWerden),
     'MailNotes Agent',
     MB_YESNO or MB_ICONINFORMATION or MB_DEFBUTTON1
   );
@@ -1489,7 +1593,7 @@ begin
     ) <= 32 then
       MessageBoxW(
         FWindowHandle,
-        'Das heruntergeladene Setup konnte nicht gestartet werden.',
+        PChar(RSTrayIconDasHeruntergeladeneSetupKonnteNichtGestartet),
         'MailNotes Agent',
         MB_OK or MB_ICONERROR
       );
@@ -1604,7 +1708,7 @@ begin
   begin
     MessageBox(
       FWindowHandle,
-      'Die Logdatei wurde noch nicht angelegt.',
+      PChar(RSTrayIconDieLogdateiWurdeNochNichtAngelegt),
       'MailNotes Agent',
       MB_OK or MB_ICONINFORMATION
     );
@@ -1645,10 +1749,10 @@ function TTrayIcon.StatusText: string;
 begin
   case DisplayState of
     tsWarning:
-      Result := 'Warnung';
+      Result := RSTrayIconWarnung;
 
     tsError:
-      Result := 'Fehler';
+      Result := RSTrayIconFehler;
 
     tsUpdateAvailable:
       if FLatestVersion <> '' then
@@ -1656,7 +1760,7 @@ begin
       else
         Result := 'Update verf' + WideChar($00FC) + 'gbar';
   else
-    Result := 'Bereit';
+    Result := RSTrayIconBereit;
   end;
 end;
 
@@ -1688,10 +1792,58 @@ begin
   if (FOwner=nil) or (FOwner.FHttpServer=nil) or (sender=nil) then Exit;
   try Item:=TNSMenuItem.Wrap(sender);if Item.representedObject=nil then Exit;
     ID:=NSStrToStr(TNSString.Wrap(Item.representedObject));FOwner.FHttpServer.ToggleStickyNote(ID);
-  except on E:Exception do FOwner.ShowMacMessage('Haftnotiz kann nicht geoeffnet werden',E.Message);end;
+  except on E:Exception do FOwner.ShowMacMessage(RSTrayIconHaftnotizKannNichtGeoeffnetWerden,E.Message);end;
 end;
+procedure TMacMenuHandler.askDeleteStickyNote(sender: Pointer);
+begin
+  if (FOwner = nil) or (FOwner.FHttpServer = nil) or (sender = nil) then Exit;
+  var Item := TNSMenuItem.Wrap(sender);
+  if Item.representedObject = nil then Exit;
+  FOwner.FPendingStickyDelete := NSStrToStr(TNSString.Wrap(Item.representedObject));
+  FOwner.ShowRestoreResult(RSTrayIconHaftnotizLoschen,
+    Format(RSDeleteStickyPrompt, [NSStrToStr(Item.title)]), False, False, True);
+end;
+
+procedure TMacMenuHandler.deleteStickyNoteYes;
+begin
+  if FOwner = nil then Exit;
+  var ID := FOwner.FPendingStickyDelete;
+  FOwner.FPendingStickyDelete := '';
+  FOwner.CloseRestoreResult;
+  try
+    if ID <> '' then FOwner.FHttpServer.DeleteStickyNote(ID);
+  except
+    on E: Exception do begin
+      FOwner.ShowRestoreResult(RSTrayIconHaftnotizKonnteNichtGeloschtWerden, E.Message, False);
+      Exit;
+    end;
+  end;
+  FOwner.RefreshStickyMenu;
+  if FOwner.FStatusItem <> nil then FOwner.FStatusItem.popUpStatusItemMenu(FOwner.FStickyMenu);
+end;
+
+procedure TMacMenuHandler.deleteStickyNoteNo;
+begin
+  if FOwner = nil then Exit;
+  FOwner.FPendingStickyDelete := '';
+  FOwner.CloseRestoreResult;
+  FOwner.RefreshStickyMenu;
+  if FOwner.FStatusItem <> nil then FOwner.FStatusItem.popUpStatusItemMenu(FOwner.FStickyMenu);
+end;
+
 procedure TMacMenuHandler.showStickyNotes;
 begin if (FOwner<>nil) and (FOwner.FHttpServer<>nil) then FOwner.FHttpServer.OpenStickyManager;end;
+
+procedure TMacMenuHandler.newStickyNote;
+begin
+  if (FOwner = nil) or (FOwner.FHttpServer = nil) then Exit;
+  try
+    FOwner.FHttpServer.OpenNewStickyNote;
+  except
+    on E: Exception do
+      FOwner.ShowMacMessage(RSTrayIconHaftnotizKannNichtErstelltWerden, E.Message);
+  end;
+end;
 
 procedure TMacMenuHandler.showAgentInfo;
 begin
@@ -1965,17 +2117,23 @@ begin
   MenuItem.release;
 
 
-  FStickyMenu:=TNSMenu.Wrap(TNSMenu.Alloc.initWithTitle(StrToNSStr('Haftnotizen')));
+  MenuItem := TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(
+    StrToNSStr(RSNewStickyNote), sel_getUid('newStickyNote'), StrToNSStr('')));
+  MenuItem.setTarget(FMenuHandler.GetObjectID);
+  FPopupMenu.addItem(MenuItem);
+  MenuItem.release;
+
+  FStickyMenu:=TNSMenu.Wrap(TNSMenu.Alloc.initWithTitle(StrToNSStr(RSStickyNotes)));
   FStickyMenu.setAutoenablesItems(False);TStickyMenuDelegateTarget.Wrap((FStickyMenu as ILocalObject).GetObjectID).setMenuDelegate(FMenuHandler.GetObjectID);
   TStickyMenuDelegateTarget.Wrap((FPopupMenu as ILocalObject).GetObjectID).setMenuDelegate(FMenuHandler.GetObjectID);
-  MenuItem:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr('Haftnotizen'),nil,StrToNSStr('')));
+  MenuItem:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr(RSStickyNotes),nil,StrToNSStr('')));
   MenuItem.setSubmenu(FStickyMenu);FPopupMenu.addItem(MenuItem);MenuItem.release;FStickyMenu.release;
 
   FPopupMenu.addItem(TNSMenuItem.Wrap(TNSMenuItem.OCClass.separatorItem));
 
   BackupDirectory := TAppPaths.BackupDirectory;
   if (BackupDirectory <> '') and TDirectory.Exists(BackupDirectory) then
-    BackupCaption := 'Datenbank sichern'
+    BackupCaption := RSTrayIconDatenbankSichern2
   else
     BackupCaption := 'Datenbank sichern ' + WideChar($2026);
 
@@ -2009,10 +2167,10 @@ begin
   FPopupMenu.addItem(MenuItem);
   MenuItem.release;
 
-  FBackupAutoMenu := TNSMenu.Wrap(TNSMenu.Alloc.initWithTitle(StrToNSStr('Automatisches Backup')));
+  FBackupAutoMenu := TNSMenu.Wrap(TNSMenu.Alloc.initWithTitle(StrToNSStr(RSTrayIconAutomatischesBackup)));
   AutoMenuItem := TNSMenuItem.Wrap(
     TNSMenuItem.Alloc.initWithTitle(
-      StrToNSStr('Automatisches Backup'),
+      StrToNSStr(RSTrayIconAutomatischesBackup),
       nil,
       StrToNSStr('')
     )
@@ -2026,7 +2184,7 @@ begin
 
   MenuItem := TNSMenuItem.Wrap(
     TNSMenuItem.Alloc.initWithTitle(
-      StrToNSStr('MailNotes Agent beenden'),
+      StrToNSStr(RSTrayIconMailNotesAgentBeenden),
       sel_getUid('terminate:'),
       StrToNSStr('')
     )
@@ -2080,7 +2238,7 @@ begin
   begin
     BackupDirectory := TAppPaths.BackupDirectory;
     if (BackupDirectory <> '') and TDirectory.Exists(BackupDirectory) then
-      FBackupMenuItem.setTitle(StrToNSStr('Datenbank sichern'))
+      FBackupMenuItem.setTitle(StrToNSStr(RSTrayIconDatenbankSichern2))
     else
       FBackupMenuItem.setTitle(StrToNSStr('Datenbank sichern ' + WideChar($2026)));
   end;
@@ -2094,18 +2252,18 @@ var
   BackupTime: TDateTime;
 begin
   if AFileName = '' then
-    Exit('Letztes Backup: noch keines');
+    Exit(RSTrayIconLetztesBackupNochKeines);
 
   if TFile.Exists(AFileName) then
   begin
     BackupTime := TFile.GetLastWriteTime(AFileName);
-    Result := 'Letztes Backup: ' +
+    Result := RSTrayIconLetztesBackup +
       FormatDateTime('dd.mm.yyyy hh:nn', BackupTime) + sLineBreak +
       IncludeTrailingPathDelimiter(ExtractFileDir(AFileName)) + sLineBreak +
       ExtractFileName(AFileName);
   end
   else
-    Result := 'Letztes Backup: ' + AFileName;
+    Result := RSTrayIconLetztesBackup + AFileName;
 end;
 
 
@@ -2279,7 +2437,7 @@ begin
   if FBackupDirectoryLink <> nil then
   begin
     if TAppPaths.BackupDirectory = '' then
-      FBackupDirectoryLink.setTitle(StrToNSStr('(noch nicht festgelegt)'))
+      FBackupDirectoryLink.setTitle(StrToNSStr(RSTrayIconNochNichtFestgelegt))
     else
       FBackupDirectoryLink.setTitle(StrToNSStr(TAppPaths.BackupDirectory));
   end;
@@ -2429,7 +2587,7 @@ begin
   FBackupAutoMenu.addItem(TNSMenuItem.Wrap(TNSMenuItem.OCClass.separatorItem));
   MenuItem := TNSMenuItem.Wrap(
     TNSMenuItem.Alloc.initWithTitle(
-      StrToNSStr('Aus'),
+      StrToNSStr(RSTrayIconAus),
       sel_getUid('autoBackupOff'),
       StrToNSStr('')
     )
@@ -2554,7 +2712,7 @@ end;
 // Der Agent besitzt kein normales Hauptfenster; NSAlert scheitert hier
 // unter macOS 27 beim AppKit/CoreUI-Layout (SIGTRAP).
 procedure TTrayIcon.ShowRestoreResult(const ATitle, AText: string;
-  const AAskRestart, AConfirmOverwrite: Boolean);
+  const AAskRestart, AConfirmOverwrite, AConfirmStickyDelete: Boolean);
 var
   ContentView: NSView;
   LabelText: NSTextField;
@@ -2567,7 +2725,8 @@ var
       MakeNSRect(AX, 18, 100, 32)));
     Button.setTitle(StrToNSStr(ACaption));
     // Return/Enter aktiviert bei der Restore-Warnung sicher Abbrechen.
-    if AConfirmOverwrite and (ACaption = 'Abbrechen') then
+    if (AConfirmOverwrite or AConfirmStickyDelete) and ((string(AnsiString(ASelector)) = 'deleteStickyNoteNo') or
+      (string(AnsiString(ASelector)) = 'restoreWarningNo')) then
       Button.setKeyEquivalent(StrToNSStr(#13));
     Button.setBezelStyle(NSRoundedBezelStyle);
     Button.setTarget(FMenuHandler.GetObjectID);
@@ -2594,18 +2753,23 @@ begin
   LabelText.setDrawsBackground(False);
   ContentView.addSubview(LabelText);
   LabelText.release;
-  if AConfirmOverwrite then
+  if AConfirmStickyDelete then
   begin
-    AddButton('Weiter', 'restoreWarningYes', 256);
-    AddButton('Abbrechen', 'restoreWarningNo', 368);
+    AddButton(RSDelete, 'deleteStickyNoteYes', 256);
+    AddButton(RSCancel, 'deleteStickyNoteNo', 368);
+  end
+  else if AConfirmOverwrite then
+  begin
+    AddButton(RSTrayIconWeiter, 'restoreWarningYes', 256);
+    AddButton(RSCancel, 'restoreWarningNo', 368);
   end
   else if AAskRestart then
   begin
     AddButton('Ja', 'restoreRestartYes', 256);
-    AddButton('Nein', 'restoreRestartNo', 368);
+    AddButton(RSTrayIconNein, 'restoreRestartNo', 368);
   end
   else
-    AddButton('Schliessen', 'restoreRestartNo', 368);
+    AddButton(RSTrayIconSchliessen, 'restoreRestartNo', 368);
   FRestoreResultWindow.makeKeyAndOrderFront(nil);
   TNSApplication.Wrap(TNSApplication.OCClass.sharedApplication).activateIgnoringOtherApps(True);
 end;
@@ -2630,9 +2794,9 @@ end;
 procedure TTrayIcon.RestoreDatabaseBackup;
 begin
   if FHttpServer = nil then Exit;
-  ShowRestoreResult('Datenbank wiederherstellen?',
-    'Die aktuelle Datenbank wird durch die ausgewählte Sicherung ersetzt. ' +
-    'Bitte schliessen Sie vorher alle MailNotes-Add-in-Fenster.',
+  ShowRestoreResult(RSTrayIconDatenbankWiederherstellen2,
+    RSTrayIconDieAktuelleDatenbankWirdDurchDie +
+    RSTrayIconBitteSchliessenSieVorherAlleMailNotes,
     False, True);
 end;
 
@@ -2645,8 +2809,8 @@ begin
   CloseRestoreResult;
   if FHttpServer = nil then Exit;
   Panel := TNSOpenPanel.Wrap(TNSOpenPanel.OCClass.openPanel);
-  Panel.setTitle(StrToNSStr('Datenbank wiederherstellen'));
-  Panel.setPrompt(StrToNSStr('Wiederherstellen'));
+  Panel.setTitle(StrToNSStr(RSTrayIconDatenbankWiederherstellen3));
+  Panel.setPrompt(StrToNSStr(RSTrayIconWiederherstellen));
   Panel.setCanChooseFiles(True);
   Panel.setCanChooseDirectories(False);
   Panel.setAllowsMultipleSelection(False);
@@ -2660,11 +2824,11 @@ begin
   SelectedFile := NSStrToStr(SelectedURL.path);
   try
     FHttpServer.RestoreDatabaseBackup(SelectedFile);
-    ShowRestoreResult('Datenbank wurde wiederhergestellt.',
-      'MailNotesAgent jetzt neu starten? (Empfohlen)', True);
+    ShowRestoreResult(RSTrayIconDatenbankWurdeWiederhergestellt,
+      RSTrayIconMailNotesAgentJetztNeuStartenEmpfohlen, True);
   except
     on E: Exception do
-      ShowRestoreResult('Wiederherstellung fehlgeschlagen', E.Message, False);
+      ShowRestoreResult(RSTrayIconWiederherstellungFehlgeschlagen, E.Message, False);
   end;
 end;
 
@@ -2724,7 +2888,7 @@ begin
       InfoText := 'Der Datenbankpfad ist unver' + WideChar($00E4) + 'ndert.';
 
     ShowMacMessage(
-      'Datenbankpfad aktualisiert',
+      RSTrayIconDatenbankpfadAktualisiert,
       InfoText + sLineBreak + sLineBreak + NewPath
     );
   except
@@ -2741,15 +2905,15 @@ function TTrayIcon.StatusText: string;
 begin
   case FState of
     tsWarning:
-      Result := 'Status: Warnung';
+      Result := RSStatusWarning;
 
     tsError:
-      Result := 'Status: Fehler';
+      Result := RSStatusError;
 
     tsUpdateAvailable:
-      Result := 'Status: Update verf' + WideChar($00FC) + 'gbar';
+      Result := RSStatusUpdateAvailable;
   else
-    Result := 'Status: Bereit';
+    Result := RSStatusReady;
   end;
 end;
 

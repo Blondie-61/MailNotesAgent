@@ -58,7 +58,8 @@ fi
 
 # Die ausgelieferte App muss vor jeder Aenderung vollstaendig versiegelt sein.
 /usr/bin/codesign --verify --deep --strict "$SOURCE_APP"
-EXPECTED_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$SOURCE_APP/Contents/Info.plist")
+EXPECTED_VERSION=$(/usr/libexec/PlistBuddy -c "Print :MailNotesProductVersion" "$SOURCE_APP/Contents/Info.plist" 2>/dev/null ||
+  /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$SOURCE_APP/Contents/Info.plist")
 
 tls_pair_matches() {
   local cert_modulus

@@ -125,9 +125,17 @@ type
 {$ENDIF}
   end;
 
+function FileNameOnly(const Path: string): string;
+
+{$IFDEF MSWINDOWS}
+function PickWindowsFileLinks(Owner: HWND): TArray<string>;
+{$ELSEIF Defined(MACOS)}
+function PickMacFileLinks: TArray<string>;
+{$ENDIF}
+
 implementation
 
-uses System.IOUtils, System.DateUtils,
+uses uAgentText, System.IOUtils, System.DateUtils,
 {$IF Defined(MSWINDOWS)}
   Winapi.ShellAPI, Winapi.CommDlg, Winapi.CommCtrl,
 {$ELSEIF Defined(MACOS)}
@@ -179,19 +187,19 @@ begin
   FSmallFont := CreateFont(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
     OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, 'Segoe UI');
   FBackground := CreateSolidBrush(RGB(246, 248, 250));
-  var LabelHandle := CreateWindow('STATIC', 'Dateien verknüpfen', WS_CHILD or WS_VISIBLE,
+  var LabelHandle := CreateWindow('STATIC', PChar(RSFileLinkWindowDateienVerknupfen), WS_CHILD or WS_VISIBLE,
     28, 22, 580, 32, FHandle, 0, HInstance, nil);
   SendMessage(LabelHandle, WM_SETFONT, FTitleFont, 1);
   FCaption := CreateWindow('STATIC', '', WS_CHILD or WS_VISIBLE,
     28, 62, 580, 42, FHandle, 0, HInstance, nil);
   SendMessage(FCaption, WM_SETFONT, FSmallFont, 1);
-  LabelHandle := CreateWindow('STATIC', 'Dateien hierher ziehen', WS_CHILD or WS_VISIBLE or SS_CENTER,
+  LabelHandle := CreateWindow('STATIC', PChar(RSFileLinkWindowDateienHierherZiehen), WS_CHILD or WS_VISIBLE or SS_CENTER,
     48, 174, 540, 26, FHandle, 0, HInstance, nil);
   SendMessage(LabelHandle, WM_SETFONT, FFont, 1);
-  var Button := CreateWindow('BUTTON', 'Dateien auswählen …', WS_CHILD or WS_VISIBLE or WS_TABSTOP,
+  var Button := CreateWindow('BUTTON', PChar(RSFileLinkWindowDateienAuswahlen), WS_CHILD or WS_VISIBLE or WS_TABSTOP,
     218, 215, 200, 32, FHandle, HMENU(1), HInstance, nil);
   SendMessage(Button, WM_SETFONT, FFont, 1);
-  FSummary := CreateWindow('STATIC', 'Noch keine Dateien', WS_CHILD or WS_VISIBLE,
+  FSummary := CreateWindow('STATIC', PChar(RSFileLinkWindowNochKeineDateien), WS_CHILD or WS_VISIBLE,
     28, 286, 580, 24, FHandle, 0, HInstance, nil);
   SendMessage(FSummary, WM_SETFONT, FFont, 1);
   FList := CreateWindow(WC_LISTVIEW, '', WS_CHILD or WS_VISIBLE or LVS_REPORT or LVS_SINGLESEL,
@@ -207,10 +215,10 @@ begin
   FFeedbackLabel := CreateWindow('STATIC', '', WS_CHILD or WS_VISIBLE,
     28, 540, 580, 22, FHandle, 0, HInstance, nil);
   SendMessage(FFeedbackLabel, WM_SETFONT, FSmallFont, 1);
-  LabelHandle := CreateWindow('STATIC', 'Die Dateien bleiben an ihrem Platz.', WS_CHILD or WS_VISIBLE,
+  LabelHandle := CreateWindow('STATIC', PChar(RSFileLinkWindowDieDateienBleibenAnIhremPlatz), WS_CHILD or WS_VISIBLE,
     28, 582, 420, 22, FHandle, 0, HInstance, nil);
   SendMessage(LabelHandle, WM_SETFONT, FSmallFont, 1);
-  Button := CreateWindow('BUTTON', 'Fertig', WS_CHILD or WS_VISIBLE or WS_TABSTOP or BS_DEFPUSHBUTTON,
+  Button := CreateWindow('BUTTON', PChar(RSFileLinkWindowFertig), WS_CHILD or WS_VISIBLE or WS_TABSTOP or BS_DEFPUSHBUTTON,
     512, 572, 100, 32, FHandle, HMENU(2), HInstance, nil);
   SendMessage(Button, WM_SETFONT, FFont, 1);
   DragAcceptFiles(FHandle, True);
@@ -240,7 +248,7 @@ begin
   try
     if ((FState = 'waiting') or (FState = 'ready')) and (Now < FExpires) then begin
       if (FMailID <> MailID) or (FNoteID <> NoteID) or (FGeneration <> Generation) then
-        raise Exception.Create('Das Dateifenster gehört noch zu einer anderen Mail. Bitte dort zuerst Fertig wählen.');
+        raise Exception.Create(RSFileLinkWindowDasDateifensterGehortNochZuEiner);
     end else begin
       FToken := TGUID.NewGuid.ToString;
       FMailID := MailID; FNoteID := NoteID; FGeneration := Generation;
@@ -357,8 +365,8 @@ begin
         end;
       end;
       if Added > 0 then begin FState := 'ready'; FFeedback := ''; end
-      else if Valid > 0 then FFeedback := 'Diese Dateien sind bereits erfasst.'
-      else FFeedback := 'Bitte Dateien auswählen – keine Ordner.';
+      else if Valid > 0 then FFeedback := RSFileLinkWindowDieseDateienSindBereitsErfasst
+      else FFeedback := RSFileLinkWindowBitteDateienAuswahlenKeineOrdner;
       Result := Valid > 0;
     finally TMonitor.Exit(FLock); end;
   finally L.Free; end;
@@ -393,14 +401,14 @@ begin
     ListView_DeleteAllItems(FList);
     for I := 0 to High(Rows) do begin
       Name := FileNameOnly(Rows[I].Path); Folder := FileFolder(Rows[I].Path);
-      if Rows[I].Saved then Status := 'Verknüpft' else Status := 'Wird verknüpft …';
+      if Rows[I].Saved then Status := RSFileLinkWindowVerknupft else Status := RSFileLinkWindowWirdVerknupft;
       FillChar(Item, SizeOf(Item), 0); Item.mask := LVIF_TEXT;
       Item.iItem := I; Item.pszText := PChar(Name); ListView_InsertItem(FList, Item);
       ListView_SetItemText(FList, I, 1, PChar(Folder));
       ListView_SetItemText(FList, I, 2, PChar(Status));
     end;
   finally SendMessage(FList, WM_SETREDRAW, 1, 0); InvalidateRect(FList, nil, True); end;
-  SetWindowText(FSummary, PChar(IntToStr(Length(Rows)) + ' Dateien erfasst'));
+  SetWindowText(FSummary, PChar(IntToStr(Length(Rows)) + RSFileLinkWindowDateienErfasst));
   SetWindowText(FFeedbackLabel, PChar(Feedback));
 end;
 
@@ -465,26 +473,31 @@ begin
   Message.Result := DefWindowProc(FHandle, Message.Msg, Message.WParam, Message.LParam);
 end;
 
-procedure TFileLinkWindow.ChooseFiles;
+function PickWindowsFileLinks(Owner: HWND): TArray<string>;
 var Dialog: TOpenFilename; Buffer: TArray<Char>; Parts: TList<string>;
-  P: PChar; Paths: TArray<string>; I: Integer;
+  P: PChar; I: Integer;
 begin
   SetLength(Buffer, 65536); FillChar(Dialog, SizeOf(Dialog), 0);
-  Dialog.lStructSize := SizeOf(Dialog); Dialog.hwndOwner := FHandle;
+  Dialog.lStructSize := SizeOf(Dialog); Dialog.hwndOwner := Owner;
   Dialog.lpstrFile := @Buffer[0]; Dialog.nMaxFile := Length(Buffer);
   Dialog.lpstrTitle := 'Dateien verknüpfen';
   Dialog.Flags := OFN_EXPLORER or OFN_ALLOWMULTISELECT or OFN_FILEMUSTEXIST or OFN_NOCHANGEDIR;
-  if not GetOpenFileName(Dialog) then Exit;
+  if not GetOpenFileName(Dialog) then Exit(nil);
   Parts := TList<string>.Create;
   try
     P := @Buffer[0];
     while P^ <> #0 do begin Parts.Add(P); Inc(P, Length(P) + 1); end;
-    if Parts.Count = 1 then Paths := [Parts[0]] else begin
-      SetLength(Paths, Parts.Count - 1);
-      for I := 1 to Parts.Count - 1 do Paths[I - 1] := TPath.Combine(Parts[0], Parts[I]);
+    if Parts.Count = 1 then Result := [Parts[0]] else begin
+      SetLength(Result, Parts.Count - 1);
+      for I := 1 to Parts.Count - 1 do Result[I - 1] := TPath.Combine(Parts[0], Parts[I]);
     end;
-    Accept(Paths);
   finally Parts.Free; end;
+end;
+
+procedure TFileLinkWindow.ChooseFiles;
+begin
+  var Paths := PickWindowsFileLinks(FHandle);
+  if Length(Paths) > 0 then Accept(Paths);
 end;
 {$ELSEIF Defined(MACOS)}
 function TMacFileWindow.GetObjectiveCClass: PTypeInfo;
@@ -511,17 +524,17 @@ begin
     NSTitledWindowMask or NSClosableWindowMask, NSBackingStoreBuffered, False));
   FWindow.setContentView(FView); FWindow.setDelegate(Self); FWindow.setReleasedWhenClosed(False);
   FWindow.setTitle(StrToNSStr('MailNotes'));
-  LabelAt('Dateien verknüpfen',24,540,592,34,23,True);
+  LabelAt(RSFileLinkWindowDateienVerknupfen,24,540,592,34,23,True);
   FCaption := LabelAt('',24,497,592,34,12);
   FCaption.setTextColor(TNSColor.Wrap(TNSColor.OCClass.secondaryLabelColor));
-  LabelView := LabelAt('Dateien hierher ziehen',120,390,400,28,17,True);
+  LabelView := LabelAt(RSFileLinkWindowDateienHierherZiehen,120,390,400,28,17,True);
   LabelView.setAlignment(NSCenterTextAlignment);
   Button := TNSButton.Wrap(TNSButton.Alloc.initWithFrame(MakeNSRect(216,343,208,32)));
-  Button.setTitle(StrToNSStr('Dateien auswählen …')); Button.setBezelStyle(NSRoundedBezelStyle);
+  Button.setTitle(StrToNSStr(RSFileLinkWindowDateienAuswahlen)); Button.setBezelStyle(NSRoundedBezelStyle);
   Button.setFont(TNSFont.Wrap(TNSFont.OCClass.systemFontOfSize(13)));
   Button.setTarget(GetObjectID); Button.setAction(sel_getUid('chooseFiles'));
   FView.addSubview(Button); Button.release;
-  FSummary := LabelAt('Noch keine Dateien',24,283,592,24,13,True);
+  FSummary := LabelAt(RSFileLinkWindowNochKeineDateien,24,283,592,24,13,True);
   var Scroll := TNSScrollView.Wrap(TNSScrollView.Alloc.initWithFrame(MakeNSRect(24,82,592,190)));
   Scroll.setHasVerticalScroller(True); Scroll.setHasHorizontalScroller(False);
   Scroll.setAutohidesScrollers(True); Scroll.setBorderType(NSNoBorder);
@@ -531,10 +544,10 @@ begin
   FView.addSubview(Scroll); Scroll.release;
   FFeedback := LabelAt('',24,54,592,22,11);
   FFeedback.setTextColor(TNSColor.Wrap(TNSColor.OCClass.secondaryLabelColor));
-  LabelView := LabelAt('Die Dateien bleiben an ihrem Platz.',24,20,460,22,11);
+  LabelView := LabelAt(RSFileLinkWindowDieDateienBleibenAnIhremPlatz,24,20,460,22,11);
   LabelView.setTextColor(TNSColor.Wrap(TNSColor.OCClass.secondaryLabelColor));
   Button := TNSButton.Wrap(TNSButton.Alloc.initWithFrame(MakeNSRect(520,16,96,32)));
-  Button.setTitle(StrToNSStr('Fertig')); Button.setBezelStyle(NSRoundedBezelStyle);
+  Button.setTitle(StrToNSStr(RSFileLinkWindowFertig)); Button.setBezelStyle(NSRoundedBezelStyle);
   Button.setKeyEquivalent(StrToNSStr(#13));
   Button.setTarget(GetObjectID); Button.setAction(sel_getUid('cancelFiles'));
   FView.addSubview(Button); Button.release;
@@ -589,19 +602,19 @@ begin
     Y := Height - (I+1)*56;
     var Icon := TNSImageView.Wrap(TNSImageView.Alloc.initWithFrame(MakeNSRect(13,Y+21,20,20)));
     Icon.setImage(TNSImage.Wrap(TFileLinkSymbols.OCClass.imageWithSystemSymbolName(
-      StrToNSStr('link'),StrToNSStr('Dateiverknüpfung'))));
+      StrToNSStr('link'),StrToNSStr(RSFileLinkWindowDateiverknupfung))));
     TFileLinkImageView.Wrap((Icon as ILocalObject).GetObjectID).setContentTintColor(
       TNSColor.Wrap(TNSColor.OCClass.secondaryLabelColor));
     FDocument.addSubview(Icon); Icon.release;
     RowLabel(FileNameOnly(Rows[I].Path),44,Y+28,376,20,13,False);
     RowLabel(FileFolder(Rows[I].Path),44,Y+8,490,18,11,True);
-    if Rows[I].Saved then RowLabel('✓ Verknüpft',432,Y+28,136,20,11,True)
-    else RowLabel('Wird verknüpft …',432,Y+28,136,20,11,True);
+    if Rows[I].Saved then RowLabel(RSFileLinkWindowVerknupft2,432,Y+28,136,20,11,True)
+    else RowLabel(RSFileLinkWindowWirdVerknupft,432,Y+28,136,20,11,True);
     var Line := TNSBox.Wrap(TNSBox.Alloc.initWithFrame(MakeNSRect(12,Y,548,1)));
     Line.setBoxType(NSBoxSeparator); FDocument.addSubview(Line); Line.release;
   end;
-  if Length(Rows)=0 then RowLabel('Noch keine Dateien – ziehe die ersten hierher.',16,80,540,24,12,True);
-  FSummary.setStringValue(StrToNSStr(IntToStr(Length(Rows))+' Dateien erfasst'));
+  if Length(Rows)=0 then RowLabel(RSFileLinkWindowNochKeineDateienZieheDieErsten,16,80,540,24,12,True);
+  FSummary.setStringValue(StrToNSStr(IntToStr(Length(Rows))+RSFileLinkWindowDateienErfasst));
   FFeedback.setStringValue(StrToNSStr(FOwner.Feedback));
 end;
 
@@ -630,17 +643,22 @@ end;
 procedure TMacFileWindow.draggingExited(sender: Pointer);
 begin FDragging:=False; FView.setNeedsDisplay(True); end;
 
-procedure TMacFileWindow.chooseFiles;
-var Panel: NSOpenPanel; URLs: NSArray; I: Integer; Paths: TArray<string>;
+function PickMacFileLinks: TArray<string>;
+var Panel: NSOpenPanel; URLs: NSArray; I: Integer;
 begin
   Panel := TNSOpenPanel.Wrap(TNSOpenPanel.OCClass.openPanel);
-  Panel.setTitle(StrToNSStr('Dateien verknüpfen')); Panel.setCanChooseFiles(True);
+  Panel.setTitle(StrToNSStr(RSFileLinkWindowDateienVerknupfen)); Panel.setCanChooseFiles(True);
   Panel.setCanChooseDirectories(False); Panel.setAllowsMultipleSelection(True);
-  Panel.setPrompt(StrToNSStr('Verknüpfen'));
-  if Panel.runModal <> 1 then Exit;
-  URLs := Panel.URLs; SetLength(Paths, URLs.count);
-  for I := 0 to High(Paths) do Paths[I] := NSStrToStr(TNSURL.Wrap(URLs.objectAtIndex(I)).path);
-  FOwner.Accept(Paths);
+  Panel.setPrompt(StrToNSStr(RSFileLinkWindowVerknupfen));
+  if Panel.runModal <> 1 then Exit(nil);
+  URLs := Panel.URLs; SetLength(Result, URLs.count);
+  for I := 0 to High(Result) do Result[I] := NSStrToStr(TNSURL.Wrap(URLs.objectAtIndex(I)).path);
+end;
+
+procedure TMacFileWindow.chooseFiles;
+begin
+  var Paths := PickMacFileLinks;
+  if Length(Paths) > 0 then FOwner.Accept(Paths);
 end;
 procedure TMacFileWindow.cancelFiles;
 begin FOwner.Cancel; FWindow.orderOut(nil); end;

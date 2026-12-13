@@ -13,42 +13,42 @@ type
     class function SnoozeMinutes:TArray<Integer>;static;
   end;
 implementation
-uses System.DateUtils,System.IniFiles,System.Generics.Collections,uAppPaths;
+uses uAgentText, System.DateUtils,System.IniFiles,System.Generics.Collections,uAppPaths;
 class function TStickyPolicy.NormalizeUTC(const Value:string):string;
 var D:TDateTime;
 begin
   if Value='' then Exit('');
   if not Value.EndsWith('Z') or not TryISO8601ToDate(Value,D,True) or (D<EncodeDate(2000,1,1)) or (D>=EncodeDate(2200,1,1)) then
-    raise Exception.Create('Bitte ein gueltiges Datum mit Uhrzeit angeben.');
+    raise Exception.Create(RSStickyPolicyBitteEinGueltigesDatumMitUhrzeit);
   Result:=DateToISO8601(D,True);
 end;
 class function TStickyPolicy.NormalizeContext(Value:TJSONObject):TJSONObject;
 var Enabled,Foreground:Boolean;AppID,AppName,Title,Path,WindowID,Mode:string;Targets,Normalized:TJSONArray;
   procedure Validate(const S:string;Max:Integer);
   begin
-    if Length(S)>Max then raise Exception.Create('Die Fensterzuordnung ist zu lang.');
-    for var C in S do if Ord(C)<32 then raise Exception.Create('Ungueltige Zeichen in der Fensterzuordnung.');
+    if Length(S)>Max then raise Exception.Create(RSStickyPolicyDieFensterzuordnungIstZuLang);
+    for var C in S do if Ord(C)<32 then raise Exception.Create(RSStickyPolicyUngueltigeZeichenInDerFensterzuordnung);
   end;
 begin
-  if Value=nil then raise Exception.Create('Kontext fehlt.');
+  if Value=nil then raise Exception.Create(RSStickyPolicyKontextFehlt);
   Enabled:=Value.GetValue<Boolean>('enabled',False);Foreground:=Value.GetValue<Boolean>('foregroundOnly',True);
   Result:=TJSONObject.Create.AddPair('enabled',TJSONBool.Create(Enabled)).AddPair('foregroundOnly',TJSONBool.Create(Foreground));
   try
     Targets:=Value.GetValue<TJSONArray>('targets',nil);
     if Targets<>nil then begin
-      if Targets.Count>32 then raise Exception.Create('Bitte hoechstens 32 Fenster auswaehlen.');
-      if Enabled and (Targets.Count=0) then raise Exception.Create('Bitte mindestens ein Fenster auswaehlen.');
+      if Targets.Count>32 then raise Exception.Create(RSStickyPolicyBitteHoechstens32FensterAuswaehlen);
+      if Enabled and (Targets.Count=0) then raise Exception.Create(RSStickyPolicyBitteMindestensEinFensterAuswaehlen);
       Normalized:=TJSONArray.Create;Result.AddPair('targets',Normalized);
       for var Target in Targets do begin
-        if not (Target is TJSONObject) then raise Exception.Create('Ungueltige Fensterzuordnung.');
+        if not (Target is TJSONObject) then raise Exception.Create(RSStickyPolicyUngueltigeFensterzuordnung);
         AppID:=Trim(Target.GetValue<string>('appId',''));AppName:=Trim(Target.GetValue<string>('appName',''));
         Title:=Target.GetValue<string>('title','');Path:=Target.GetValue<string>('path','');WindowID:=Target.GetValue<string>('windowId','');
         Mode:=Target.GetValue<string>('titleMatch','exact');
         Validate(AppID,4096);Validate(AppName,256);Validate(Title,2048);Validate(Path,8192);Validate(WindowID,256);
-        if (Mode<>'exact') and (Mode<>'contains') then raise Exception.Create('Ungueltiger Titelvergleich.');
-        if (AppID='') and ((Mode<>'contains') or (Title='')) then raise Exception.Create('Die App zur Fensterzuordnung fehlt.');
+        if (Mode<>'exact') and (Mode<>'contains') then raise Exception.Create(RSStickyPolicyUngueltigerTitelvergleich);
+        if (AppID='') and ((Mode<>'contains') or (Title='')) then raise Exception.Create(RSStickyPolicyDieAppZurFensterzuordnungFehlt);
         if (Path='') and (Title='') and (WindowID='') and not (Foreground and (Mode='contains') and (AppID<>'')) then
-          raise Exception.Create('Das Fenster kann nicht wiedererkannt werden.');
+          raise Exception.Create(RSStickyPolicyDasFensterKannNichtWiedererkanntWerden);
         Normalized.AddElement(TJSONObject.Create.AddPair('appId',AppID).AddPair('appName',AppName).AddPair('title',Title)
           .AddPair('path',Path).AddPair('windowId',WindowID).AddPair('titleMatch',Mode));
       end;
@@ -56,8 +56,8 @@ begin
       // Existing manually entered app/title rules retain their original semantics.
       AppID:=Trim(Value.GetValue<string>('appId',''));AppName:=Trim(Value.GetValue<string>('appName',''));Title:=Trim(Value.GetValue<string>('titleContains',''));
       Validate(AppID,4096);Validate(AppName,256);Validate(Title,512);
-      if Enabled and (AppID='') and (Title='') then raise Exception.Create('Bitte eine App oder einen Fenstertitel waehlen.');
-      if Enabled and not Foreground and (Title='') then raise Exception.Create('Fuer Hintergrundfenster bitte einen Fenstertitel angeben.');
+      if Enabled and (AppID='') and (Title='') then raise Exception.Create(RSStickyPolicyBitteEineAppOderEinenFenstertitel);
+      if Enabled and not Foreground and (Title='') then raise Exception.Create(RSStickyPolicyFuerHintergrundfensterBitteEinenFenstertitelAngeben);
       Result.AddPair('appId',AppID).AddPair('appName',AppName).AddPair('titleContains',Title);
     end;
   except Result.Free;raise;end;

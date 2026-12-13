@@ -45,6 +45,63 @@ begin
     Failed:=False;try D:=Store.Get('../outside');D.Free;except Failed:=True;end;Check(Failed,'Path traversal rejected');
     Store.Delete(ID);var A:=Store.List;try Check(A.Count=0,'Explicit deletion removes only sticky copy');finally A.Free;end;
     Check(N.Content='Changed original','Deleting copy leaves source intact');
+    var BlankID := Store.CreateBlank;
+    var SecondID := Store.CreateBlank;
+    Check(BlankID <> SecondID, 'Each free sticky note has its own ID');
+    D := Store.Get(BlankID);
+    try
+      Check(D.GetValue<string>('sourceMailId') = '', 'Free sticky has no source message');
+      Check(D.GetValue<string>('sourceMailbox') = '', 'Free sticky has no mailbox');
+      Check(D.GetValue<string>('content') = '', 'Free sticky starts empty');
+    finally
+      D.Free;
+    end;
+    var Reference := TPath.Combine(Root, 'Beispiel.pdf');
+    TFile.WriteAllText(Reference, 'original');
+    Check(Store.AddFileLinks(BlankID, [Reference, Reference], 'MacOS') = 1, 'Duplicate file links are ignored');
+    Check(Store.Rename(BlankID, '  Projektplan  ') = 'Projektplan', 'Rename trims the title');
+    Failed := False;
+    try
+      Store.Rename(BlankID, '   ');
+    except
+      on E: Exception do Failed := True;
+    end;
+    Check(Failed, 'Blank title rejected');
+    Failed := False;
+    try
+      Store.Rename(BlankID, 'Erste' + #10 + 'Zweite');
+    except
+      on E: Exception do Failed := True;
+    end;
+    Check(Failed, 'Multiline title rejected');
+    P := TJSONObject.Create.AddPair('content', 'Freie Notiz')
+      .AddPair('expectedRevision', TJSONNumber.Create(1)).AddPair('imageUploads', TJSONArray.Create);
+    try
+      R := Store.Save(BlankID, P);
+      R.Free;
+    finally
+      P.Free;
+    end;
+    Store.Free;
+    Store := TStickyNotes.Create(Root);
+    D := Store.Get(BlankID);
+    try
+      Check(D.GetValue<string>('content') = 'Freie Notiz', 'Free sticky persists after restart');
+      Check(D.GetValue<string>('title') = 'Projektplan', 'Autosave and restart preserve the renamed title');
+      var LinkedFile := D.GetValue<TJSONArray>('fileLinks').Items[0];
+      Check(LinkedFile.GetValue<string>('path') = Reference, 'Free sticky retains the original path');
+      Store.DeleteFileLink(BlankID, LinkedFile.GetValue<string>('id'));
+      Check(TFile.ReadAllText(Reference) = 'original', 'Removing a link preserves the original file');
+    finally
+      D.Free;
+    end;
+    D := Store.Get(SecondID);
+    try
+      Check(D.GetValue<string>('content') = '', 'Editing one free sticky leaves the other empty');
+    finally
+      D.Free;
+    end;
+    WriteLn('PASS free sticky creation, storage and reopen without a source message');
     for var Color in ['cream','white','gray','mint','blue','lavender','rose','apricot'] do Check(TStickyNotes.ValidColor(Color),'Palette whitelist');Check(not TStickyNotes.ValidColor('black'),'Non-palette background rejected');
     WriteLn('PASS sticky copies: independent text/images, no workflow sync, colors, pin/hide/bounds persistence, atomic save/conflict/image failure, path validation and deletion');
   finally N.Free;Store.Free;if TDirectory.Exists(Root) then TDirectory.Delete(Root,True);end;

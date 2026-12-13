@@ -4,7 +4,7 @@ uses System.SysUtils, System.Classes;
 type
   TEditorSnapshot = record
     Token, MailID, Subject, URL, State, Feedback: string;
-    NoteID, FilesRevision, CloseRevision: Integer;
+    NoteID, FilesRevision, CloseRevision, AttentionRevision: Integer;
     Generation: Int64;
     WindowX,WindowY,WindowWidth,WindowHeight:Integer;
     Topmost:Boolean;
@@ -30,26 +30,27 @@ type
     procedure SetViewURL(const URL:string);
     procedure SetWindowState(X,Y,Width,Height:Integer;Topmost:Boolean);
     procedure RequestClose;
+    procedure RequestAttention;
     procedure AdvanceGeneration(const Token:string;Generation:Int64);
     procedure Close(const Token: string);
     procedure MarkReady(const Token: string);
     procedure Fail(const Message: string);
   end;
 implementation
-uses System.IOUtils, System.NetEncoding;
+uses uAgentText, System.IOUtils, System.NetEncoding;
 constructor TNoteEditorSession.Create;
 begin FLock:=TObject.Create;FData.State:='closed';end;
 destructor TNoteEditorSession.Destroy;
 begin FLock.Free;inherited;end;
 function TNoteEditorSession.BeginEdit(const MailID, Subject, BaseURL: string; NoteID: Integer; Generation: Int64; EditedBeforeOpen: Boolean): string;
 begin
-  if (MailID='') or (NoteID<1) then raise Exception.Create('Bitte zuerst die Notiz speichern.');
+  if (MailID='') or (NoteID<1) then raise Exception.Create(RSNoteEditorSessionBitteZuerstDieNotizSpeichern);
   TMonitor.Enter(FLock);
   try
     if FData.State='open' then
     begin
       if (FData.MailID<>MailID) or (FData.Generation<>Generation) then
-        raise Exception.Create('Im grossen Editor ist bereits eine andere Notiz geoeffnet. Bitte zuerst dort schliessen.');
+        raise Exception.Create(RSNoteEditorSessionImGrossenEditorIstBereitsEine);
       Exit(FData.Token);
     end;
     FData:=Default(TEditorSnapshot);FPaths:=nil;FMailLink:='';
@@ -63,7 +64,7 @@ function TNoteEditorSession.Snapshot(const Token: string): TEditorSnapshot;
 begin
   TMonitor.Enter(FLock);
   try
-    if (Token<>'') and (Token<>FData.Token) then raise Exception.Create('Die Editor-Sitzung ist nicht mehr verfuegbar.');
+    if (Token<>'') and (Token<>FData.Token) then raise Exception.Create(RSNoteEditorSessionDieEditorSitzungIstNichtMehr);
     FData.MailLinkPending:=(FData.State='open') and (FMailLink<>'') and (Now<FMailLinkExpires);
     Result:=FData;
   finally TMonitor.Exit(FLock);end;
@@ -97,30 +98,37 @@ begin
 end;
 procedure TNoteEditorSession.AdvanceGeneration(const Token:string;Generation:Int64);
 begin
-  TMonitor.Enter(FLock);try if Token<>FData.Token then raise Exception.Create('Editor-Sitzung ungueltig.');FData.Generation:=Generation;finally TMonitor.Exit(FLock);end;
+  TMonitor.Enter(FLock);try if Token<>FData.Token then raise Exception.Create(RSNoteEditorSessionEditorSitzungUngueltig);FData.Generation:=Generation;finally TMonitor.Exit(FLock);end;
 end;
 procedure TNoteEditorSession.QueueMailLink(const Token, URL: string);
 begin
-  if not SameText(Copy(URL,1,10),'mailnotes:') or (Length(URL)<=10) or (Length(URL)>4096) then raise Exception.Create('Ungueltiger Mail-Link.');
+  if not SameText(Copy(URL,1,10),'mailnotes:') or (Length(URL)<=10) or (Length(URL)>4096) then raise Exception.Create(RSNoteEditorSessionUngueltigerMailLink);
   TMonitor.Enter(FLock);
   try
-    if (Token<>FData.Token) or (FData.State<>'open') or FData.CloseRequested then raise Exception.Create('Editor-Sitzung ungueltig.');
-    FMailLink:=URL;FMailLinkExpires:=Now+60/86400;FData.Feedback:='Mail-Link wartet auf Outlook ...';
+    if (Token<>FData.Token) or (FData.State<>'open') or FData.CloseRequested then raise Exception.Create(RSNoteEditorSessionEditorSitzungUngueltig);
+    FMailLink:=URL;FMailLinkExpires:=Now+60/86400;FData.Feedback:=RSNoteEditorSessionMailLinkWartetAufOutlook;
   finally TMonitor.Exit(FLock);end;
 end;
 function TNoteEditorSession.TakeMailLink(const Token:string):string;
 begin
   TMonitor.Enter(FLock);
   try
-    if (Token<>FData.Token) or (FData.State<>'open') then raise Exception.Create('Editor-Sitzung ungueltig.');
+    if (Token<>FData.Token) or (FData.State<>'open') then raise Exception.Create(RSNoteEditorSessionEditorSitzungUngueltig);
     Result:='';if Now<FMailLinkExpires then Result:=FMailLink;FMailLink:='';
-    if Result<>'' then FData.Feedback:='Mail-Link an Outlook uebergeben.';
+    if Result<>'' then FData.Feedback:=RSNoteEditorSessionMailLinkAnOutlookUebergeben;
   finally TMonitor.Exit(FLock);end;
 end;
 procedure TNoteEditorSession.SetViewURL(const URL:string);
 begin TMonitor.Enter(FLock);try FData.URL:=URL;finally TMonitor.Exit(FLock);end;end;
 procedure TNoteEditorSession.SetWindowState(X,Y,Width,Height:Integer;Topmost:Boolean);
 begin TMonitor.Enter(FLock);try FData.WindowX:=X;FData.WindowY:=Y;FData.WindowWidth:=Width;FData.WindowHeight:=Height;FData.Topmost:=Topmost;finally TMonitor.Exit(FLock);end;end;
+procedure TNoteEditorSession.RequestAttention;
+begin
+  TMonitor.Enter(FLock);
+  try
+    if FData.State='open' then Inc(FData.AttentionRevision);
+  finally TMonitor.Exit(FLock);end;
+end;
 procedure TNoteEditorSession.RequestClose;
 begin
   TMonitor.Enter(FLock);
@@ -130,7 +138,7 @@ end;
 procedure TNoteEditorSession.Close(const Token:string);
 begin
   TMonitor.Enter(FLock);
-  try if Token<>FData.Token then raise Exception.Create('Editor-Sitzung ungueltig.');FData.State:='closed';FPaths:=nil;FMailLink:='';
+  try if Token<>FData.Token then raise Exception.Create(RSNoteEditorSessionEditorSitzungUngueltig);FData.State:='closed';FPaths:=nil;FMailLink:='';
   finally TMonitor.Exit(FLock);end;
 end;
 procedure TNoteEditorSession.MarkReady(const Token:string);

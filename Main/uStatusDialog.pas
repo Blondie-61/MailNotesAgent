@@ -14,7 +14,7 @@ implementation
 {$IF Defined(MSWINDOWS)}
 
 uses
-  System.SysUtils,
+  uAgentText, System.SysUtils,
   System.IOUtils,
   System.Classes,
   Vcl.Graphics,
@@ -221,9 +221,9 @@ end;
 function AddinStatusText: string;
 begin
   if TDirectory.Exists(TAppPaths.AddinDirectory) then
-    Result := 'Installiert'
+    Result := RSStatusDialogInstalliert
   else
-    Result := 'Noch nicht installiert';
+    Result := RSStatusDialogNochNichtInstalliert;
 end;
 
 function DatabaseStatusText: string;
@@ -231,15 +231,15 @@ begin
   if TFile.Exists(TAppPaths.DatabaseFile) then
     Result := 'OK'
   else
-    Result := 'Nicht vorhanden';
+    Result := RSStatusDialogNichtVorhanden;
 end;
 
 function AutostartStatusText: string;
 begin
   if IsAutostartEnabled then
-    Result := 'Aktiv'
+    Result := RSStatusDialogAktiv
   else
-    Result := 'Nicht aktiv';
+    Result := RSStatusDialogNichtAktiv;
 end;
 
 function LastBackupDisplayText(const AFileName: string): string;
@@ -247,7 +247,7 @@ var
   BackupTime: TDateTime;
 begin
   if AFileName = '' then
-    Exit('noch keines');
+    Exit(RSStatusDialogNochKeines);
 
   if TFile.Exists(AFileName) then
   begin
@@ -329,7 +329,7 @@ begin
     MessageBoxW(
       Owner,
       PWideChar(
-        Description + ' ist noch nicht vorhanden.' +
+        Description + RSStatusDialogIstNochNichtVorhanden +
         sLineBreak + sLineBreak + DirectoryName
       ),
       'MailNotes Agent',
@@ -360,7 +360,7 @@ begin
     MessageBoxW(
       Owner,
       PWideChar(
-        Description + ' ist noch nicht vorhanden.' +
+        Description + RSStatusDialogIstNochNichtVorhanden +
         sLineBreak + sLineBreak + FileName
       ),
       'MailNotes Agent',
@@ -381,9 +381,9 @@ begin
      (ButtonID = ID_OPEN_DATA) or
      (ButtonID = ID_OPEN_CONFIG) or
      (ButtonID = ID_OPEN_LAST_BACKUP) then
-    AddButton(WindowHandle, 'Datei anzeigen', ButtonID, 650, Y - 3, 125, 30)
+    AddButton(WindowHandle, RSStatusDialogDateiAnzeigen, ButtonID, 650, Y - 3, 125, 30)
   else
-    AddButton(WindowHandle, 'Ordner öffnen', ButtonID, 650, Y - 3, 125, 30);
+    AddButton(WindowHandle, RSStatusDialogOrdnerOffnen, ButtonID, 650, Y - 3, 125, 30);
 
   if StatusText <> '' then
     AddStatic(WindowHandle, StatusText, 225, Y + 25, 405, 20, SS_LEFT);
@@ -450,7 +450,7 @@ begin
   EnsureFonts;
 
   AddStatic(WindowHandle, 'MailNotes Agent', 112, 22, 390, 38, SS_LEFT, FontTitle);
-  AddStatic(WindowHandle, 'Statusinformationen und Pfade', 113, 62, 390, 24, SS_LEFT, FontSubtitle);
+  AddStatic(WindowHandle, RSStatusDialogStatusinformationenUndPfade, 113, 62, 390, 24, SS_LEFT, FontSubtitle);
 
   AddStatic(WindowHandle, TAppInfo.Version, 630, 22, 145, 38, SS_RIGHT, FontVersion);
   if TAppInfo.BuildType <> '' then
@@ -464,16 +464,16 @@ begin
   AddStatic(WindowHandle, 'Version', 56, 132, 130, 22);
   AddStatic(WindowHandle, TAppInfo.Version, 175, 132, 160, 22);
 
-  AddStatic(WindowHandle, 'Plattform', 56, 164, 130, 22);
+  AddStatic(WindowHandle, RSStatusDialogPlattform, 56, 164, 130, 22);
   AddStatic(WindowHandle, TAppInfo.PlatformName + ' (x64)', 175, 164, 160, 22);
 
-  AddStatic(WindowHandle, 'Erstellt', 56, 228, 130, 20);
+  AddStatic(WindowHandle, RSStatusDialogErstellt, 56, 228, 130, 20);
   AddStatic(WindowHandle, TAppInfo.BuildTimeText, 175, 228, 250, 20);
   AddStatic(WindowHandle, 'Idea & written by Gerhard Waldhelm  ' +
     WideChar($00A9) + ' Copyright 2026', 175, 251, 520, 18,
     SS_LEFT or SS_NOPREFIX, FontCopyright);
 
-  AddStatic(WindowHandle, 'Autostart', 56, 196, 130, 22);
+  AddStatic(WindowHandle, RSStatusDialogAutostart, 56, 196, 130, 22);
   AddStatic(WindowHandle, AutostartStatusText, 175, 196, 160, 22, SS_LEFT, 0, ID_STATUS_AUTOSTART);
 
   AddStatic(WindowHandle, 'HTTP-Server', 385, 132, 130, 22);
@@ -502,7 +502,7 @@ begin
 
   AddPathRow(
     WindowHandle,
-    'Datenbank',
+    RSStatusDialogDatenbank,
     TAppPaths.DatabaseFile,
     '',
     ID_OPEN_DATA,
@@ -511,7 +511,7 @@ begin
 
   AddPathRow(
     WindowHandle,
-    'Konfiguration',
+    RSStatusDialogKonfiguration,
     TAppPaths.ConfigFile,
     '',
     ID_OPEN_CONFIG,
@@ -527,24 +527,24 @@ begin
     521
   );
 
-  AddStatic(WindowHandle, 'Letztes Backup', 68, 571, 155, 24, SS_LEFT, FontSection);
+  AddStatic(WindowHandle, RSStatusDialogLetztesBackup, 68, 571, 155, 24, SS_LEFT, FontSection);
   AddStatic(
     WindowHandle,
     LastBackupDisplayText(TAppPaths.LastSuccessfulBackup),
     225, 571, 405, 60,
     SS_LEFT or SS_NOPREFIX
   );
-  AddButton(WindowHandle, 'Datei anzeigen', ID_OPEN_LAST_BACKUP, 650, 568, 125, 30);
+  AddButton(WindowHandle, RSStatusDialogDateiAnzeigen, ID_OPEN_LAST_BACKUP, 650, 568, 125, 30);
 
   AddStatic(
     WindowHandle,
-    'Diese Informationen können bei der Diagnose und im Support hilfreich sein.',
+    RSStatusDialogDieseInformationenKonnenBeiDerDiagnose,
     30, 652, 405, 24,
     SS_LEFT
   );
 
-  AddButton(WindowHandle, 'In Zwischenablage kopieren', ID_COPY_INFO, 460, 646, 205, 32);
-  AddButton(WindowHandle, 'Schließen', ID_CLOSE, 675, 646, 100, 32, True);
+  AddButton(WindowHandle, RSStatusDialogInZwischenablageKopieren, ID_COPY_INFO, 460, 646, 205, 32);
+  AddButton(WindowHandle, RSClose, ID_CLOSE, 675, 646, 100, 32, True);
 end;
 
 procedure CenterWindow(const WindowHandle, Owner: HWND);
@@ -661,14 +661,14 @@ begin
             RevealExistingFile(
               WindowHandle,
               TAppPaths.AgentFile,
-              'Die Agent-Datei'
+              RSStatusDialogDieAgentDatei
             );
 
           ID_OPEN_ADDIN:
             OpenExistingDirectory(
               WindowHandle,
               TAppPaths.AddinDirectory,
-              'Der Outlook-Add-in-Ordner'
+              RSStatusDialogDerOutlookAddInOrdner
             );
 
           ID_OPEN_DATA:
@@ -677,7 +677,7 @@ begin
               RevealExistingFile(
                 WindowHandle,
                 TAppPaths.DatabaseFile,
-                'Die Datenbank'
+                RSStatusDialogDieDatenbank
               );
             end;
 
@@ -687,7 +687,7 @@ begin
               RevealExistingFile(
                 WindowHandle,
                 TAppPaths.ConfigFile,
-                'Die Konfigurationsdatei'
+                RSStatusDialogDieKonfigurationsdatei
               );
             end;
 
@@ -695,14 +695,14 @@ begin
             OpenExistingDirectory(
               WindowHandle,
               TAppPaths.BackupDirectory,
-              'Das Backup-Ziel'
+              RSStatusDialogDasBackupZiel
             );
 
           ID_OPEN_LAST_BACKUP:
             RevealExistingFile(
               WindowHandle,
               TAppPaths.LastSuccessfulBackup,
-              'Das letzte Backup'
+              RSStatusDialogDasLetzteBackup
             );
 
           ID_COPY_INFO:
@@ -795,7 +795,7 @@ begin
   StatusWindow := CreateWindowExW(
     WS_EX_DLGMODALFRAME,
     STATUS_WINDOW_CLASS,
-    'MailNotes Agent – Status',
+    PChar(RSStatusDialogMailNotesAgentStatus),
     WS_CAPTION or WS_SYSMENU,
     CW_USEDEFAULT,
     CW_USEDEFAULT,

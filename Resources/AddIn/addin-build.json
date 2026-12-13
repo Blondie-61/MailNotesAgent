@@ -47,19 +47,19 @@
     },
     {
       "path": "editor.html",
-      "sha256": "9937c39e7b3eebb230edf3e495e088e08170e7b2fd7babbd4f98d9aff0cf7390"
+      "sha256": "d5b44ef27085f0b08a2f3ad8cf2ade1122da1b4dd6cb5ca4369d238c495b9008"
     },
     {
-      "path": "f6a36ba9ec8e392bb67b.css",
-      "sha256": "f7f9b063e269ef076cb05d2c9ca90f935b1b0a3c26eca503aaa3faac8963fbe3"
+      "path": "ef1e74ae81bf9b999ed6.css",
+      "sha256": "7ae8aca74cb167a67d1bb51c9d0fa5a9f8d55fecc7eedf71287896c7c67eea1b"
     },
     {
       "path": "manifest.xml",
-      "sha256": "2289028d1567c9b198253b6220a7074abc796d68a581ecb134eaf5264d27e2b8"
+      "sha256": "0e4dcda62eb8704e527e59bb8a5432340836cdc24c663af958e6649df7d523e4"
     },
     {
       "path": "polyfill.js",
-      "sha256": "426fa4423e376d9b2f4ec00b5dca71b60af7d0639310dcf0b816a461218619c9"
+      "sha256": "177ae5e1c2d62060926b3dbd5608e2f65c49e0af4c1aae4f70bb34b938594ae2"
     },
     {
       "path": "sticky-manager.html",
@@ -67,16 +67,16 @@
     },
     {
       "path": "sticky-manager.js",
-      "sha256": "cdbd92cb57326a3e8f64bcee3642fcb6ca7ce45e031ad9cbb17ff8f604f906be"
+      "sha256": "448050d92ff9ee76507275569b96871f294f9ad0d0cc9ef8bfa84fe3e2f6d8d5"
     },
     {
       "path": "taskpane.html",
-      "sha256": "9944fd005c277f3cd6276dafd93f5df141b3f5f72b20c5cd64b98026856d5951"
+      "sha256": "aafdf10f935667e18ea091d4bbffccc391230ca9b8e26734d6dffbabe919f1c6"
     },
     {
       "path": "taskpane.js",
-      "sha256": "4d17d54acc5c3cee62774e2c54cc610e8a7b94894b547d9c51c923f636c0b1c6"
+      "sha256": "fe1617082a5eeeba2fce1704701ab790b8be40a3f242009515171654458cf744"
     }
   ],
-  "buildId": "04e3e4119b48113f28b974278e80c6b9f9f0eb88cb57985b886c8e4db5db4697"
+  "buildId": "8a6dd1c5dfabfe5befaf032bda6ef57d3b71cee1def446c95a3201bfb8abcb92"
 }

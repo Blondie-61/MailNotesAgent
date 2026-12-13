@@ -26,6 +26,7 @@ uses
   FireDAC.Phys.SQLiteWrapper.Stat,
   {$ENDIF}
   uAppPaths in 'uAppPaths.pas',
+  uAgentText in 'uAgentText.pas',
   uAddinDeploy in 'uAddinDeploy.pas',
   uAppInfo in 'uAppInfo.pas',
   uRuntimeConfig in 'uRuntimeConfig.pas',

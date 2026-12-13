@@ -18,7 +18,8 @@ if [ -e "$OUTPUT" ]; then
   exit 2
 fi
 test -x "$SOURCE_APP/Contents/MacOS/MailNotesAgent"
-VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$SOURCE_APP/Contents/Info.plist")
+VERSION=$(/usr/libexec/PlistBuddy -c "Print :MailNotesProductVersion" "$SOURCE_APP/Contents/Info.plist" 2>/dev/null ||
+  /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$SOURCE_APP/Contents/Info.plist")
 test "$(/usr/bin/lipo -archs "$SOURCE_APP/Contents/MacOS/MailNotesAgent")" = "arm64"
 node "$REPO_DIR/Setup/addin-package.cjs" validate "$ADDIN_DIR"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/mailnotes-dmg.XXXXXX")"
@@ -81,7 +82,9 @@ Installation
 2. Installieren.command doppelklicken. Es oeffnet sich ein Terminalfenster.
 3. Bei der ersten Einrichtung kann macOS fuer das lokale HTTPS-Zertifikat
    nach einem Administrator-Kennwort fragen.
-4. Die installierte App im Finder oeffnen. Danach MailNotes in Outlook neu laden.
+4. Die installierte App im Finder oeffnen. Im Agent-Menue „Neue Haftnotiz“
+   waehlen, um direkt auf dem Mac eine lokale Notiz anzulegen.
+   Wer das Outlook-Add-in verwendet, kann es in Outlook neu laden.
 5. Das DMG anschliessend auswerfen.
 
 Falls macOS das nicht notarisierte Testpaket blockiert, die angezeigte
