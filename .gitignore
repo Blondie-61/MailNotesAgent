@@ -57,10 +57,10 @@ Setup/Output/
 
 # Setup input generated/provided externally
 Setup/Addin/
-Setup/OpenSSL/
+# Setup/OpenSSL redistributables are required package input.
 
 # Third-party dependencies
-ThirdParty/
+# ThirdParty source is now part of the portable project.
 # Generated isolated Mac stress-test output
 Tests/MacHttpStressBuild/
 
@@ -90,3 +90,14 @@ Resources/AddIn.sticky-staging.incomplete-*/
 Resources/MailNotesAgent
 Tests/*Build/
 Setup/Output*/
+
+# Portable source tree and clean build output
+/Build/
+__recovery/
+!Setup/OpenSSL/*.dll
+!Resources/MacOS/Runtime/*.dylib
+!ThirdParty/IndySecOpenSSL/**
+ThirdParty/IndySecOpenSSL/.git/
+
+# Upstream example servers and their public sample keys are not build input.
+ThirdParty/IndySecOpenSSL/examples/

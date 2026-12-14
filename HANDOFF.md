@@ -1,3 +1,13 @@
+## 14.12.2026: bereinigte, portable Arbeitsorte
+
+Aktueller Agent-Code inklusive neuer Sprachwahl und bestätigtem Agent-/Outlook-Neustart (1.6.0.2) liegt vollständig in diesem VM-Projekt. Add-in-Code liegt unter ~/MailNotes. Alte Codex-Arbeitskopien sind ausschließlich Rückfallmaterial im Temp-Ordner und dürfen nicht zurück über aktuelle Quellen kopiert werden.
+
+Dauerhafte Anleitung: README-ARBEITSPLATZ.md. BuildAgent.cmd baut beide Plattformen; Scripts/BuildMacPackage.py erstellt ein frisches Mac-Bundle ohne installierte App; Setup/BuildSetup.cmd erstellt das Windows-Setup. Scripts/ExportProject.ps1 exportiert alle lokalen Änderungen, Fremdquellen, Runtime und Git-Historie. Scripts/TestLanguage.ps1 führt isolierte Tests aus. Der originale Icon-Master ist unter Resources/Artwork erhalten.
+
+Bisherige Tests: frische Add-in-Übergabe + npm ci + TypeScript + Produktionsbuild + Browser; native Sprach-/HTTP-/Neustarttests; Agent-Export an anderen Pfad + vollständiger Win64-/OSXARM64-Build; Windows-Setup; frisches Mac-DMG. Persönliche Laufzeitdaten und installierte App wurden bei dieser Bereinigung nicht geändert. Kein Push oder Release beauftragt.
+
+Frühere Einträge darunter sind historische Arbeitsprotokolle, keine aktuellen Build-Anweisungen.
+
 # Übergabe – Bilder in Notizen
 
 Stand 11. November 2026
@@ -960,3 +970,12 @@ Dateien und Bildprompts: Documents/Codex/2026-12-07-IconChoice/Menu-Outline. Kei
 - Frontend-Quellcommit 50d3032, vollstÃ¤ndiges Pages-/Add-in-Paketcommit 09b664d; Produktionspaket stammt aus sauberem Quellstand. Native Mac/Windows-UI- und BrowserprÃ¼fungen fÃ¼r Ghostmode/Deckkraft, MenÃ¼-RÃ¼ckkehr, Bilder, Kontext, Speicherung/GrÃ¶ÃŸe bestanden. Store-/HTTP-ReleaseprÃ¼fungen und PaketprÃ¼fungen dokumentiert im Releaseordner.
 - Markdown-Release-Notes und Windows-PrÃ¼fliste als Quell-Dokumentation und Downloads. Debug standardmÃ¤ÃŸig aus (Enabled=0, LogLevel=1), keine bestehenden Nutzereinstellungen Ã¼berschrieben.
 - Ã–ffentliche Pakete enthalten leere Schema13-Datenbank und vollstÃ¤ndiges Add-in. Keine bestehenden Tags oder Release-Assets Ã¼berschreiben. Unbekannte leere Datei git bleibt auÃŸerhalb des Commits. Laufende Mac-App wird beim VerÃ¶ffentlichen nicht ersetzt oder beendet.
+
+## 14.12.2026 â€“ Dreisprachiger Teststand 1.6.0.2
+- Benutzer beauftragt Fertigstellung Deutsch/Englisch/NiederlÃ¤ndisch und Windows-Setup mit OS-Sprachvorwahl; Mac-Installation bleibt deutsch. Beide Projekte zuvor auf Sonntag 0e3cb6d/4d70529 vorgezogen, nachdem Mini-Kopien noch Freitag enthielten.
+- Gemeinsame INI: [General] Language=auto/de/en/nl, Standard auto. Windows GetUserDefaultUILanguage, Mac bevorzugte Sprache; nicht unterstÃ¼tzt/fehlende Ãœbersetzung â†’ Deutsch. UI unter i, Header-/Origin-geschÃ¼tzter GET/POST /language. Notiz vor Sprachwechsel sichern, nativer Neustart + erneutes Taskpane-Ã–ffnen; Nutzerdaten nicht Ã¼bersetzen.
+- Web bootstrap.ts/managerBootstrap.ts initialisieren Sprache vor Editor-Modulen. Statische Vorlagen ausschlieÃŸlich vor dem Einsetzen von Nutzerdaten Ã¼bersetzt; dynamische Meldungen/Datumsformate in drei Katalogen. Native uLanguageSettings und generierte uAgentText-Tabelle; Kataloge Resources/Languages und Setup/GenerateAgentTexts.ps1 als Pflegequelle. Native MenÃ¼s/Datumslabels lokalisiert, normale User-/Protokoll-/Protokoll-ID-Daten bleiben unverÃ¤ndert.
+- Setup: German/English/Dutch, LanguageDetectionMethod=uilanguage, ShowLanguageDialog=yes, UsePreviousLanguage=no, 38 CustomMessages je Sprache. Bestehende App-Sprache nicht durch Setup-Wahl Ã¼berschrieben; Mac-Shellinstallation unverÃ¤ndert deutsch.
+- PrÃ¼fungen bestanden: TypeScript, Produktionsbuild, Katalog-/Platzhaltertests/Fallback, drei echte BrowseroberflÃ¤chen samt unangetastetem Inhalt/Titel, Sprachauswahl-Speichern, bestehende Haftnotizregression; native Mac/Windows-Sprach- und FensterprÃ¼fungen, HTTP-Sicherheit/Validierung/INI-Erhalt. Setup gebaut und Version geprÃ¼ft; Mac-DMG schreibgeschÃ¼tzt auf Signatur, Add-in, Produktversion, leere Schema13-Datenbank und deutsche Installation geprÃ¼ft.
+- Pakete/Belege unter Documents/Codex/2026-12-14-Languages1602: Windows-Setup 1.6.0.2, Mac-DMG Produkt 1.6.0.2 (Bundle 1.6.0), SHA256, Sprach-/PrÃ¼fanleitung. Kein Push oder Ã¶ffentlicher Release beauftragt. Laufende Mac-App wird erst nach neuer SchlieÃŸbestÃ¤tigung ersetzt; niemals wÃ¤hrend Laufzeit neu signieren.
+- Alte Freitagssnapshots unter 2026-12-10-StickyContextReminders nicht mehr Ã¼ber aktuelle Quellen kopieren. Aktuelle Quellen /Users/gerd/MailNotes und C:\Delphi-Projekte\Blondie\MailNotesAgent; lokale Spiegelung Agent im neuen Arbeitsordner.

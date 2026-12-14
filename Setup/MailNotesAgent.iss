@@ -2,7 +2,7 @@
 ; Erstellt mit Inno Setup 6
 
 #define MyAppName "MailNotes Agent"
-#define MyAppVersion "1.6.0.1"
+#define MyAppVersion "1.6.0.2"
 #define MySetupVersion "0.2"
 #define MyAppPublisher "MailNotes"
 #define MyAppExeName "MailNotesAgent.exe"
@@ -26,23 +26,145 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+LanguageDetectionMethod=uilanguage
+ShowLanguageDialog=yes
+UsePreviousLanguage=no
 CloseApplications=no
 RestartApplications=no
 UsePreviousAppDir=yes
 UsePreviousTasks=yes
 VersionInfoVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription=Setup für MailNotes Agent
+VersionInfoDescription=MailNotes Agent Setup
 VersionInfoProductName=MailNotes Agent Setup
 VersionInfoProductVersion={#MyAppVersion}
 
 [Languages]
 Name: "german"; MessagesFile: "compiler:Languages\German.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "dutch"; MessagesFile: "compiler:Languages\Dutch.isl"
+
+[CustomMessages]
+german.MN0=Die Outlook-Seite konnte nicht im Standard-Browser geöffnet werden.
+german.MN1=Bitte öffnen Sie aka.ms/olksideload manuell.
+german.MN2=Möchten Sie den Agent jetzt beenden und mit der Installation fortfahren?
+german.MN3=Die Installation wurde abgebrochen, weil der MailNotes Agent noch ausgeführt wird.
+german.MN4=Der MailNotes Agent konnte nicht beendet werden.
+german.MN5=Bitte beenden Sie ihn manuell und starten Sie das Setup anschließend erneut.
+german.MN6=Die TLS-Zertifikatserzeugung konnte nicht gestartet werden.
+german.MN7=Das lokale HTTPS-Zertifikat für MailNotes konnte nicht erzeugt werden.
+german.MN8=Die Installation wird abgebrochen, damit kein unvollständiger TLS-Zustand entsteht.
+german.MN9=Add-in-Pruefung konnte nicht gestartet werden.
+german.MN10=Add-in-Paket ist unvollstaendig oder veraendert.
+german.MN11=Add-in-Rollback fehlgeschlagen:
+german.MN12=MailNotes Outlook-Add-In einrichten
+german.MN13=MailNotes Agent wurde erfolgreich installiert.
+german.MN14=Die Outlook-Seite wird automatisch im Standard-Browser geöffnet.
+german.MN15=1. Outlook vollständig beenden.
+german.MN16=2. Gehen Sie im Browser zu "Meine Add-Ins".
+german.MN17=3. Wählen Sie "Benutzerdefiniertes Add-In hinzufügen".
+german.MN18=4. Wählen Sie die Datei "manifest.xml" unter
+german.MN19=   aus und klicken Sie auf "Installieren".
+german.MN20=5. Starten Sie Outlook und markieren Sie eine beliebige E-Mail.
+german.MN21=6. Öffnen Sie im Menüband "Add-Ins" > "Weitere Apps" und wählen Sie "MailNotes".
+german.MN22=7. Heften Sie MailNotes mit dem Pin an, wenn das Fenster geöffnet bleiben soll (optional).
+german.MN23=Sollen auch die persönlichen MailNotes-Daten gelöscht werden?
+german.MN24=Dazu gehören insbesondere alle Notizen und die lokale Datenbank:
+german.MN25=Auch eine Datenbank außerhalb des MailNotes-Datenordners wird dann gelöscht.
+german.MN26=Die sichere Standardauswahl ist „Nein“.
+german.MN27=Das MailNotes-Datenverzeichnis konnte nicht ermittelt werden. Die persönlichen Daten wurden nicht gelöscht.
+german.MN28=Das MailNotes-Datenverzeichnis konnte nicht vollständig gelöscht werden:
+german.MN29=Zur Installation muss der MailNotes Agent beendet werden.
+german.MN30=Add-in-Rollbackordner ist gesperrt.
+german.MN31=Add-in konnte nicht gesichert werden.
+german.MN32=Add-in konnte nicht aktiviert werden.
+german.MN33=MailNotes Agent automatisch mit Windows starten
+german.MN34=Zusätzliche Aufgaben:
+german.MN35=Desktop-Symbol erstellen
+german.MN36=Outlook-Add-in erstmalig einrichten / Manifest erneut installieren
+german.MN37=MailNotes Agent starten
+english.MN0=The Outlook page could not be opened in the default browser.
+english.MN1=Please open aka.ms/olksideload manually.
+english.MN2=Do you want to stop the agent now and continue the installation?
+english.MN3=Installation was cancelled because MailNotes Agent is still running.
+english.MN4=MailNotes Agent could not be stopped.
+english.MN5=Please stop it manually, then run setup again.
+english.MN6=TLS certificate generation could not be started.
+english.MN7=The local HTTPS certificate for MailNotes could not be generated.
+english.MN8=Installation is being cancelled to avoid an incomplete TLS configuration.
+english.MN9=Add-in verification could not be started.
+english.MN10=The add-in package is incomplete or has been modified.
+english.MN11=Add-in rollback failed:
+english.MN12=Set up the MailNotes Outlook add-in
+english.MN13=MailNotes Agent was installed successfully.
+english.MN14=The Outlook page will open automatically in your default browser.
+english.MN15=1. Quit Outlook completely.
+english.MN16=2. In your browser, go to "My add-ins".
+english.MN17=3. Choose "Add a custom add-in".
+english.MN18=4. Select the "manifest.xml" file in
+english.MN19=   and click "Install".
+english.MN20=5. Start Outlook and select any email.
+english.MN21=6. In the ribbon, open "Add-ins" > "More apps" and choose "MailNotes".
+english.MN22=7. Pin MailNotes if you want to keep the panel open (optional).
+english.MN23=Also delete your personal MailNotes data?
+english.MN24=This includes all notes and the local database:
+english.MN25=A database outside the MailNotes data folder will also be deleted.
+english.MN26=The safe default is "No".
+english.MN27=The MailNotes data folder could not be determined. Your personal data was not deleted.
+english.MN28=The MailNotes data folder could not be deleted completely:
+english.MN29=MailNotes Agent must be stopped before installation.
+english.MN30=The add-in rollback folder is locked.
+english.MN31=The add-in could not be backed up.
+english.MN32=The add-in could not be activated.
+english.MN33=Start MailNotes Agent automatically with Windows
+english.MN34=Additional tasks:
+english.MN35=Create a desktop shortcut
+english.MN36=Set up Outlook add-in / reinstall manifest
+english.MN37=Start MailNotes Agent
+dutch.MN0=De Outlook-pagina kon niet worden geopend in de standaardbrowser.
+dutch.MN1=Open aka.ms/olksideload handmatig.
+dutch.MN2=Wil je de agent nu stoppen en doorgaan met de installatie?
+dutch.MN3=De installatie is geannuleerd omdat MailNotes Agent nog actief is.
+dutch.MN4=MailNotes Agent kon niet worden gestopt.
+dutch.MN5=Stop de agent handmatig en start de installatie opnieuw.
+dutch.MN6=Het maken van het TLS-certificaat kon niet worden gestart.
+dutch.MN7=Het lokale HTTPS-certificaat voor MailNotes kon niet worden gemaakt.
+dutch.MN8=De installatie wordt geannuleerd om een onvolledige TLS-configuratie te voorkomen.
+dutch.MN9=De add-incontrole kon niet worden gestart.
+dutch.MN10=Het add-inpakket is onvolledig of gewijzigd.
+dutch.MN11=Herstellen van de vorige add-in is mislukt:
+dutch.MN12=De MailNotes Outlook-add-in instellen
+dutch.MN13=MailNotes Agent is geïnstalleerd.
+dutch.MN14=De Outlook-pagina wordt automatisch geopend in je standaardbrowser.
+dutch.MN15=1. Sluit Outlook volledig af.
+dutch.MN16=2. Ga in je browser naar "Mijn invoegtoepassingen".
+dutch.MN17=3. Kies "Aangepaste invoegtoepassing toevoegen".
+dutch.MN18=4. Kies het bestand "manifest.xml" in
+dutch.MN19=   en klik op "Installeren".
+dutch.MN20=5. Start Outlook en selecteer een e-mail.
+dutch.MN21=6. Open op het lint "Invoegtoepassingen" > "Meer apps" en kies "MailNotes".
+dutch.MN22=7. Zet MailNotes vast met de punaise als het venster geopend moet blijven (optioneel).
+dutch.MN23=Ook je persoonlijke MailNotes-gegevens verwijderen?
+dutch.MN24=Dit omvat alle notities en de lokale database:
+dutch.MN25=Een database buiten de MailNotes-gegevensmap wordt dan ook verwijderd.
+dutch.MN26=De veilige standaardkeuze is "Nee".
+dutch.MN27=De MailNotes-gegevensmap kon niet worden vastgesteld. Je persoonlijke gegevens zijn niet verwijderd.
+dutch.MN28=De MailNotes-gegevensmap kon niet volledig worden verwijderd:
+dutch.MN29=MailNotes Agent moet vóór de installatie worden gestopt.
+dutch.MN30=De herstelmap van de add-in is vergrendeld.
+dutch.MN31=Er kon geen back-up van de add-in worden gemaakt.
+dutch.MN32=De add-in kon niet worden geactiveerd.
+dutch.MN33=MailNotes Agent automatisch met Windows starten
+dutch.MN34=Aanvullende taken:
+dutch.MN35=Een bureaubladsnelkoppeling maken
+dutch.MN36=Outlook-add-in instellen / manifest opnieuw installeren
+dutch.MN37=MailNotes Agent starten
+
 
 [Tasks]
-Name: "autostart"; Description: "MailNotes Agent automatisch mit Windows starten"; GroupDescription: "Zusätzliche Aufgaben:"; Flags: checkedonce
-Name: "desktopicon"; Description: "Desktop-Symbol erstellen"; GroupDescription: "Zusätzliche Aufgaben:"; Flags: unchecked
-Name: "addinsetup"; Description: "Outlook-Add-in erstmalig einrichten / Manifest erneut installieren"; GroupDescription: "Zusätzliche Aufgaben:"; Flags: checkedonce
+Name: "autostart"; Description: "{cm:MN33}"; GroupDescription: "{cm:MN34}"; Flags: checkedonce
+Name: "desktopicon"; Description: "{cm:MN35}"; GroupDescription: "{cm:MN34}"; Flags: unchecked
+Name: "addinsetup"; Description: "{cm:MN36}"; GroupDescription: "{cm:MN34}"; Flags: checkedonce
 
 [InstallDelete]
 ; Add-in-Dateien bei jedem Update vollständig ersetzen, damit keine alten
@@ -71,7 +193,7 @@ Root: HKLM; Subkey: "Software\MailNotes"; ValueType: string; ValueName: "AgentVe
 Root: HKLM; Subkey: "Software\MailNotes"; ValueType: string; ValueName: "SetupVersion"; ValueData: "{#MySetupVersion}"; Flags: uninsdeletekeyifempty
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "MailNotes Agent starten"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:MN37}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 var
@@ -129,8 +251,8 @@ begin
     ErrorCode
   ) then
     MsgBox(
-      'Die Outlook-Seite konnte nicht im Standard-Browser geöffnet werden.' + #13#10 +
-      'Bitte öffnen Sie aka.ms/olksideload manuell.',
+      CustomMessage('MN0') + #13#10 +
+      CustomMessage('MN1'),
       mbError,
       MB_OK
     );
@@ -203,14 +325,14 @@ begin
     Exit;
 
   if MsgBox(
-       'Zur Installation muss der MailNotes Agent beendet werden.' + #13#10 + #13#10 +
-       'Möchten Sie den Agent jetzt beenden und mit der Installation fortfahren?',
+       CustomMessage('MN29') + #13#10 + #13#10 +
+       CustomMessage('MN2'),
        mbConfirmation,
        MB_OKCANCEL or MB_DEFBUTTON1
      ) <> IDOK then
   begin
     Result :=
-      'Die Installation wurde abgebrochen, weil der MailNotes Agent noch ausgeführt wird.';
+      CustomMessage('MN3');
     Exit;
   end;
 
@@ -218,8 +340,8 @@ begin
 
   if AgentIsRunning then
     Result :=
-      'Der MailNotes Agent konnte nicht beendet werden.' + #13#10 +
-      'Bitte beenden Sie ihn manuell und starten Sie das Setup anschließend erneut.';
+      CustomMessage('MN4') + #13#10 +
+      CustomMessage('MN5');
 end;
 
 
@@ -242,12 +364,12 @@ begin
        ewWaitUntilTerminated,
        ResultCode
      ) then
-    RaiseException('Die TLS-Zertifikatserzeugung konnte nicht gestartet werden.');
+    RaiseException(CustomMessage('MN6'));
 
   if ResultCode <> 0 then
     RaiseException(
-      'Das lokale HTTPS-Zertifikat für MailNotes konnte nicht erzeugt werden.' + #13#10 +
-      'Die Installation wird abgebrochen, damit kein unvollständiger TLS-Zustand entsteht.'
+      CustomMessage('MN7') + #13#10 +
+      CustomMessage('MN8')
     );
 end;
 
@@ -356,17 +478,17 @@ begin
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\VerifyAddin.ps1') +
     '" -Directory "' + Staging + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-    RaiseException('Add-in-Pruefung konnte nicht gestartet werden.');
-  if ResultCode <> 0 then RaiseException('Add-in-Paket ist unvollstaendig oder veraendert.');
+    RaiseException(CustomMessage('MN9'));
+  if ResultCode <> 0 then RaiseException(CustomMessage('MN10'));
   if DirExists(Rollback) then
-    if not DelTree(Rollback, True, True, True) then RaiseException('Add-in-Rollbackordner ist gesperrt.');
+    if not DelTree(Rollback, True, True, True) then RaiseException(CustomMessage('MN30'));
   if DirExists(Target) then
-    if not RenameFile(Target, Rollback) then RaiseException('Add-in konnte nicht gesichert werden.');
+    if not RenameFile(Target, Rollback) then RaiseException(CustomMessage('MN31'));
   if not RenameFile(Staging, Target) then
   begin
     if DirExists(Rollback) then
-      if not RenameFile(Rollback, Target) then RaiseException('Add-in-Rollback fehlgeschlagen: ' + Rollback);
-    RaiseException('Add-in konnte nicht aktiviert werden.');
+      if not RenameFile(Rollback, Target) then RaiseException(CustomMessage('MN11') + ' ' + Rollback);
+    RaiseException(CustomMessage('MN32'));
   end;
 end;
 
@@ -388,22 +510,22 @@ begin
   if WizardIsTaskSelected('addinsetup') then
   begin
     WizardForm.FinishedHeadingLabel.Caption :=
-      'MailNotes Outlook-Add-In einrichten';
+      CustomMessage('MN12');
 
     WizardForm.FinishedLabel.Caption :=
-      'MailNotes Agent wurde erfolgreich installiert.';
+      CustomMessage('MN13');
 
     AddinHelpLabel.Caption :=
-      'Die Outlook-Seite wird automatisch im Standard-Browser geöffnet.' + #13#10 + #13#10 +
-      '1. Outlook vollständig beenden.' + #13#10 +
-      '2. Gehen Sie im Browser zu "Meine Add-Ins".' + #13#10 +
-      '3. Wählen Sie "Benutzerdefiniertes Add-In hinzufügen".' + #13#10 +
-      '4. Wählen Sie die Datei "manifest.xml" unter' + #13#10 +
+      CustomMessage('MN14') + #13#10 + #13#10 +
+      CustomMessage('MN15') + #13#10 +
+      CustomMessage('MN16') + #13#10 +
+      CustomMessage('MN17') + #13#10 +
+      CustomMessage('MN18') + #13#10 +
       '   "' + ExpandConstant('{autopf}\MailNotes\Addin') + '"' + #13#10 +
-      '   aus und klicken Sie auf "Installieren".' + #13#10 + #13#10 +
-      '5. Starten Sie Outlook und markieren Sie eine beliebige E-Mail.' + #13#10 +
-      '6. Öffnen Sie im Menüband "Add-Ins" > "Weitere Apps" und wählen Sie "MailNotes".' + #13#10 +
-      '7. Heften Sie MailNotes mit dem Pin an, wenn das Fenster geöffnet bleiben soll (optional).';
+      CustomMessage('MN19') + #13#10 + #13#10 +
+      CustomMessage('MN20') + #13#10 +
+      CustomMessage('MN21') + #13#10 +
+      CustomMessage('MN22');
 
     AddinHelpLabel.Visible := True;
 
@@ -448,18 +570,18 @@ if CurUninstallStep = usUninstall then
     DatabaseFile := LoadConfiguredDatabaseFile(DataDirectory);
 
     if MsgBox(
-         'Sollen auch die persönlichen MailNotes-Daten gelöscht werden?' + #13#10 + #13#10 +
-         'Dazu gehören insbesondere alle Notizen und die lokale Datenbank:' + #13#10 +
+         CustomMessage('MN23') + #13#10 + #13#10 +
+         CustomMessage('MN24') + #13#10 +
          DatabaseFile + #13#10 + #13#10 +
-         'Auch eine Datenbank außerhalb des MailNotes-Datenordners wird dann gelöscht.' + #13#10 +
-         'Die sichere Standardauswahl ist „Nein“.',
+         CustomMessage('MN25') + #13#10 +
+         CustomMessage('MN26'),
          mbConfirmation,
          MB_YESNO or MB_DEFBUTTON2
        ) = IDYES then
     begin
       if DataDirectory = '' then
         MsgBox(
-          'Das MailNotes-Datenverzeichnis konnte nicht ermittelt werden. Die persönlichen Daten wurden nicht gelöscht.',
+          CustomMessage('MN27'),
           mbError,
           MB_OK
         )
@@ -471,7 +593,7 @@ if CurUninstallStep = usUninstall then
 
         if not DelTree(DataDirectory, True, True, True) then
           MsgBox(
-            'Das MailNotes-Datenverzeichnis konnte nicht vollständig gelöscht werden:' + #13#10 +
+            CustomMessage('MN28') + #13#10 +
             DataDirectory,
             mbError,
             MB_OK

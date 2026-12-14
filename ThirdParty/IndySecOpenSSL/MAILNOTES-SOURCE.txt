@@ -1,0 +1,4 @@
+Projektlokaler Stand der zuvor beim Build verwendeten Komponente.
+Upstream: https://github.com/MWASoftware/IndySecOpenSSL
+Basis-Commit: 5a316461861f0d2e7de1c43d9b6cb2289b5a79b4
+Lokale Anpassungen sind in diesen Quelldateien enthalten. Lizenzdateien im Ordner beibehalten.

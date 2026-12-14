@@ -1,4 +1,4 @@
-unit uStickyPolicy;
+﻿unit uStickyPolicy;
 interface
 uses System.SysUtils,System.JSON;
 const StickyMinWidth=260;StickyMinHeight=120;

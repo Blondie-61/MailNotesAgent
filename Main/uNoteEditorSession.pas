@@ -1,4 +1,4 @@
-unit uNoteEditorSession;
+﻿unit uNoteEditorSession;
 interface
 uses System.SysUtils, System.Classes;
 type

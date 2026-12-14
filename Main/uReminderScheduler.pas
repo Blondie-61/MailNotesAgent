@@ -1,4 +1,4 @@
-unit uReminderScheduler;
+﻿unit uReminderScheduler;
 
 interface
 

@@ -419,7 +419,7 @@ begin
   if not Assigned(FAddFileLinks) or (S.State <> 'open') or S.CloseRequested or not S.Ready then Exit;
   try
     Count := FAddFileLinks(Paths);
-    if Count = 0 then FSession.FilesSaved(S.Token, 'Diese Dateien sind bereits verknüpft.', False)
+    if Count = 0 then FSession.FilesSaved(S.Token, AgentText('Diese Dateien sind bereits verknüpft.'), False)
     else FSession.FilesSaved(S.Token, Count.ToString + RSNoteEditorWindowDateiEnVerknupft, True);
     Result := True;
   except

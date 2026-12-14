@@ -266,7 +266,7 @@ begin
     'MailNotes Agent' + sLineBreak +
     'Version: ' + TAppInfo.Version + sLineBreak +
     'Erstellt: ' + TAppInfo.BuildTimeText + sLineBreak +
-    'Idea & written by Gerhard Waldhelm  ' + WideChar($00A9) + ' Copyright 2026' + sLineBreak +
+    'Idea & written by Gerhard Waldhelm  © Copyright 2026' + sLineBreak +
     'Plattform: ' + TAppInfo.PlatformName + ' (x64)' + sLineBreak +
     'HTTP-Server: Port 48571 – OK' + sLineBreak +
     'SQLite: ' + DatabaseStatusText + sLineBreak +
@@ -274,9 +274,9 @@ begin
     'Agent: ' + TAppPaths.AgentFile + sLineBreak +
     'Outlook-Add-in: ' + TAppPaths.AddinDirectory +
       ' (' + AddinStatusText + ')' + sLineBreak +
-    'Datenbank: ' + TAppPaths.DatabaseFile + sLineBreak +
+    AgentText('Datenbank: ') + TAppPaths.DatabaseFile + sLineBreak +
     'Konfiguration: ' + TAppPaths.ConfigFile + sLineBreak +
-    'Backup-Ziel: ' + TAppPaths.BackupDirectory + sLineBreak +
+    AgentText('Backup-Ziel: ') + TAppPaths.BackupDirectory + sLineBreak +
     LastBackupDisplayText(TAppPaths.LastSuccessfulBackup);
 end;
 
@@ -469,8 +469,7 @@ begin
 
   AddStatic(WindowHandle, RSStatusDialogErstellt, 56, 228, 130, 20);
   AddStatic(WindowHandle, TAppInfo.BuildTimeText, 175, 228, 250, 20);
-  AddStatic(WindowHandle, 'Idea & written by Gerhard Waldhelm  ' +
-    WideChar($00A9) + ' Copyright 2026', 175, 251, 520, 18,
+  AddStatic(WindowHandle, 'Idea & written by Gerhard Waldhelm  © Copyright 2026', 175, 251, 520, 18,
     SS_LEFT or SS_NOPREFIX, FontCopyright);
 
   AddStatic(WindowHandle, RSStatusDialogAutostart, 56, 196, 130, 22);
@@ -520,7 +519,7 @@ begin
 
   AddPathRow(
     WindowHandle,
-    'Backup-Ziel',
+    AgentText('Backup-Ziel'),
     TAppPaths.BackupDirectory,
     '',
     ID_OPEN_BACKUP,
@@ -713,7 +712,7 @@ begin
                 on E: Exception do
                   MessageBoxW(
                     WindowHandle,
-                    PWideChar('Die Informationen konnten nicht kopiert werden:' +
+                    PWideChar(AgentText('Die Informationen konnten nicht kopiert werden:') +
                       sLineBreak + E.Message),
                     'MailNotes Agent',
                     MB_OK or MB_ICONERROR

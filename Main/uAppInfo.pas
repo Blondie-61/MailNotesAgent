@@ -20,10 +20,11 @@ type
 
 implementation
 
+uses uLanguageSettings
 {$IF Defined(MSWINDOWS)}
-uses
-  Winapi.Windows;
+  , Winapi.Windows
 {$ENDIF}
+  ;
 
 class function TAppInfo.NormalizeVersion(const AVersion: string): string;
 var
@@ -92,7 +93,7 @@ begin
     ]
   );
 {$ELSE}
-  Result := '1.6.0.1';
+  Result := '1.6.0.2';
 {$ENDIF}
 end;
 
@@ -100,10 +101,13 @@ class function TAppInfo.BuildTimeText: string;
 var
   Stamp: TDateTime;
 begin
-  Result := 'unbekannt';
+  Result := 'unbekannt';if TLanguageSettings.ActiveLanguage='en' then Result:='unknown' else if TLanguageSettings.ActiveLanguage='nl' then Result:='onbekend';
   try
     if FileAge(ParamStr(0), Stamp) then
-      Result := FormatDateTime('dd.mm.yyyy, hh:nn', Stamp) + ' Uhr';
+    begin
+      Result := TLanguageSettings.FormatTimestamp(Stamp);
+      if TLanguageSettings.ActiveLanguage='de' then Result:=Result+' Uhr' else if TLanguageSettings.ActiveLanguage='nl' then Result:=Result+' uur';
+    end;
   except
     // Bei nicht lesbarem Dateizeitstempel bleibt die Anzeige neutral.
   end;

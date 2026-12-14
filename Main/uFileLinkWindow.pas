@@ -209,8 +209,8 @@ begin
   ListView_SetBkColor(FList, RGB(255,255,255));
   var Column: TLVColumn;
   FillChar(Column, SizeOf(Column), 0); Column.mask := LVCF_TEXT or LVCF_WIDTH;
-  Column.pszText := 'Datei'; Column.cx := 200; ListView_InsertColumn(FList, 0, Column);
-  Column.pszText := 'Ordner'; Column.cx := 270; ListView_InsertColumn(FList, 1, Column);
+  Column.pszText := PChar(AgentText('Datei')); Column.cx := 200; ListView_InsertColumn(FList, 0, Column);
+  Column.pszText := PChar(AgentText('Ordner')); Column.cx := 270; ListView_InsertColumn(FList, 1, Column);
   Column.pszText := 'Status'; Column.cx := 105; ListView_InsertColumn(FList, 2, Column);
   FFeedbackLabel := CreateWindow('STATIC', '', WS_CHILD or WS_VISIBLE,
     28, 540, 580, 22, FHandle, 0, HInstance, nil);

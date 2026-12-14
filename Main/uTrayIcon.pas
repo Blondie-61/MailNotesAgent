@@ -235,7 +235,7 @@ implementation
 uses
   uAgentText, System.SysUtils, System.JSON, System.DateUtils,
   System.IOUtils,
-  uAppPaths, uIconAppearance, uDiagnostics
+  uAppPaths, uIconAppearance, uDiagnostics, uLanguageSettings, uLanguageRestart
 {$IF Defined(MSWINDOWS)}
   , Winapi.ShellAPI,
   Winapi.ShlObj,
@@ -285,9 +285,11 @@ const MENU_DELETE_STICKY_FIRST = 35000;
 
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
 procedure StickyMenuText(Note:TJSONValue;out Caption,HintText:string);
-const Days:array[1..7] of string=('So.','Mo.','Di.','Mi.','Do.','Fr.','Sa.');
+const Days:array[0..2,1..7] of string=(('So.','Mo.','Di.','Mi.','Do.','Fr.','Sa.'),('Sun','Mon','Tue','Wed','Thu','Fri','Sat'),('zo','ma','di','wo','do','vr','za'));
+var LanguageIndex:Integer;
 var Title,Stamp:string;UTC,Local:TDateTime;Policy:TJSONObject;
 begin
+  LanguageIndex:=0;if TLanguageSettings.ActiveLanguage='en' then LanguageIndex:=1 else if TLanguageSettings.ActiveLanguage='nl' then LanguageIndex:=2;
   Title:=Trim(Note.GetValue<string>('title',''));if Title='' then Title:=RSStickyNote;
   HintText:=Title;
   Caption:=Title.Replace(#13,' ').Replace(#10,' ').Replace(#9,' ');
@@ -304,11 +306,11 @@ begin
     Stamp:=Policy.GetValue<string>('reminderUtc','');
     if (Stamp<>'') and TryISO8601ToDate(Stamp,UTC,True) then begin
       Local:=TTimeZone.Local.ToLocalTime(UTC);
-      if (Trunc(Local)>=Date) and (Trunc(Local)<Date+7) then Stamp:=Days[DayOfWeek(Local)]
+      if (Trunc(Local)>=Date) and (Trunc(Local)<Date+7) then Stamp:=Days[LanguageIndex,DayOfWeek(Local)]
       else Stamp:=FormatDateTime('dd.mm.',Local);
       Caption:=Caption+' ('+Stamp+', '+FormatDateTime('hh:nn',Local)+')';
       // U+FE0E explicitly requests monochrome text rather than a coloured emoji.
-      HintText:=HintText+sLineBreak+#$23F0+#$FE0E+Format(RSStickyWakeTime, [Days[DayOfWeek(Local)], FormatDateTime('dd.mm.yyyy, hh:nn',Local)]);
+      HintText:=HintText+sLineBreak+#$23F0+#$FE0E+Format(RSStickyWakeTime, [Days[LanguageIndex,DayOfWeek(Local)], TLanguageSettings.FormatTimestamp(Local)]);
     end;
   end;
   if Note.GetValue<Boolean>('visible',False) and not Note.GetValue<Boolean>('displayed',False) then begin
@@ -376,7 +378,7 @@ begin
   AppendMenu(FStickyMenu, MF_SEPARATOR, 0, nil);
   if DeleteMenuItems <> 0 then
     AppendMenu(FStickyMenu, MF_POPUP, NativeUInt(DeleteMenuItems), PChar(RSDeleteMenu));
-  AppendMenu(FStickyMenu, MF_STRING, MENU_STICKY_NOTES, 'Verwalten ...');
+  AppendMenu(FStickyMenu, MF_STRING, MENU_STICKY_NOTES, PChar(AgentText('Verwalten ...')));
 {$ELSE}
   FStickyMenu.addItem(TNSMenuItem.Wrap(TNSMenuItem.OCClass.separatorItem));
   if DeleteMenuItems <> nil then begin
@@ -386,7 +388,7 @@ begin
     Item.release;
     DeleteMenuItems.release;
   end;
-  Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr('Verwalten ...'),sel_getUid('showStickyNotes'),StrToNSStr('')));
+  Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr(AgentText('Verwalten ...')),sel_getUid('showStickyNotes'),StrToNSStr('')));
   Item.setTarget(FMenuHandler.GetObjectID);FStickyMenu.addItem(Item);Item.release;
 {$ENDIF}
 end;
@@ -401,9 +403,9 @@ begin
     .AddPair('policy',TJSONObject.Create.AddPair('reminderUtc','2026-12-14T08:00:00Z'));
   try
     StickyMenuText(TestNote,Caption,HintText);Local:=TTimeZone.Local.ToLocalTime(EncodeDateTime(2026,12,14,8,0,0,0));
-    Result:=(Length(Caption)<80) and Caption.Contains(#$2026) and Caption.Contains('(wartet)') and
-      HintText.StartsWith(StringOfChar('X',90)+sLineBreak) and HintText.Contains(#$23F0+#$FE0E+' Aufwecken: ') and
-      HintText.Contains(FormatDateTime('dd.mm.yyyy, hh:nn',Local)) and HintText.EndsWith('Wartet auf zugeordnetes Fenster');
+    Result:=(Length(Caption)<80) and Caption.Contains(#$2026) and Caption.Contains(RSStickyWaitingSuffix) and
+      HintText.StartsWith(StringOfChar('X',90)+sLineBreak) and HintText.Contains(#$23F0+#$FE0E) and
+      HintText.Contains(TLanguageSettings.FormatTimestamp(Local)) and HintText.EndsWith(RSWaitingForWindow);
     if not Result then Exit;
     TestNote.RemovePair('policy').Free;TestNote.RemovePair('visible').Free;
     StickyMenuText(TestNote,Caption,HintText);
@@ -702,7 +704,9 @@ begin
         end;
         Message.Result:=0;Exit;
       end else if Message.WParam = TIMER_APPEARANCE then
-      begin RefreshAppearance;Message.Result := 0;Exit;end
+      begin
+        if LanguageRestartDue then begin FRestartRequested:=True;PostQuitMessage(0);end
+        else RefreshAppearance;Message.Result := 0;Exit;end
       else if Message.WParam = TIMER_AUTO_UPDATE then
       begin
         KillTimer(FWindowHandle, TIMER_AUTO_UPDATE);
@@ -1074,7 +1078,7 @@ begin
   FillChar(BrowseInfo, SizeOf(BrowseInfo), 0);
   FillChar(PathBuffer, SizeOf(PathBuffer), 0);
   BrowseInfo.hwndOwner := FWindowHandle;
-  BrowseInfo.lpszTitle := 'Backup-Ziel f' + WideChar($00FC) + 'r MailNotes ausw' + WideChar($00E4) + 'hlen';
+  BrowseInfo.lpszTitle := PChar(AgentText('Backup-Ziel für MailNotes auswählen'));
   BrowseInfo.ulFlags := BIF_RETURNONLYFSDIRS or BIF_NEWDIALOGSTYLE;
 
   ItemIDList := SHBrowseForFolderW(BrowseInfo);
@@ -1159,7 +1163,7 @@ begin
     if MailboxAddress = '' then
     begin
       MessageBox(FWindowHandle,
-        'Microsoft Graph hat keine Mailadresse f' + WideChar($00FC) + 'r das angemeldete Konto geliefert.',
+        PChar(AgentText('Microsoft Graph hat keine Mailadresse für das angemeldete Konto geliefert.')),
         PChar(RSTrayIconMailNotesMicrosoftGraph), MB_OK or MB_ICONERROR);
       Exit;
     end;
@@ -1186,8 +1190,8 @@ begin
     end;
 
     MessageBox(FWindowHandle,
-      PChar('Microsoft Graph ist jetzt f' + WideChar($00FC) + 'r ' +
-        MailboxAddress + ' eingerichtet.'),
+      PChar(AgentText('Microsoft Graph ist jetzt für ') +
+        MailboxAddress + AgentText(' eingerichtet.')),
       PChar(RSTrayIconMailNotesMicrosoftGraph), MB_OK or MB_ICONINFORMATION);
   except
     on E: Exception do
@@ -1219,11 +1223,11 @@ begin
   try
     BackupFile := FHttpServer.CreateDatabaseBackup(DirectoryName);
     MessageBoxW(FWindowHandle,
-      PWideChar('Backup erfolgreich:' + sLineBreak + sLineBreak + BackupFile),
+      PWideChar(AgentText('Backup erfolgreich:') + sLineBreak + sLineBreak + BackupFile),
       PChar(RSTrayIconMailNotesBackup), MB_OK or MB_ICONINFORMATION);
   except
     on E: Exception do
-      MessageBoxW(FWindowHandle, PWideChar(E.Message), 'Backup fehlgeschlagen',
+      MessageBoxW(FWindowHandle, PWideChar(E.Message), PChar(AgentText('Backup fehlgeschlagen')),
         MB_OK or MB_ICONERROR);
   end;
 end;
@@ -1244,8 +1248,8 @@ begin
   FillChar(Dialog, SizeOf(Dialog), 0);
   FillChar(FileBuffer, SizeOf(FileBuffer), 0);
   InitialDir := TAppPaths.BackupDirectory;
-  FilterText := 'SQLite-Sicherungen (*.sqlite)' + #0 + '*.sqlite' + #0 +
-    'Alle Dateien (*.*)' + #0 + '*.*' + #0#0;
+  FilterText := AgentText('SQLite-Sicherungen (*.sqlite)') + #0 + '*.sqlite' + #0 +
+    AgentText('Alle Dateien (*.*)') + #0 + '*.*' + #0#0;
   Dialog.lStructSize := SizeOf(Dialog);
   Dialog.hwndOwner := FWindowHandle;
   Dialog.lpstrFilter := PWideChar(FilterText);
@@ -1290,7 +1294,7 @@ begin
   begin
     MessageBoxW(
       FWindowHandle,
-      'Der HTTP-Server ist nicht verf' + WideChar($00FC) + 'gbar.',
+      PChar(AgentText('Der HTTP-Server ist nicht verfügbar.')),
       PChar(RSTrayIconDatenbankpfadKannNichtGeandertWerden),
       MB_OK or MB_ICONERROR
     );
@@ -1304,8 +1308,8 @@ begin
   StrPLCopy(FileBuffer, ExtractFileName(CurrentFile), FILE_BUFFER_CHARS - 1);
 
   // Windows benötigt für die Filterliste eingebettete #0-Zeichen.
-  Filter := 'SQLite-Datenbank (*.sqlite)' + #0 + '*.sqlite' + #0 +
-            'Alle Dateien (*.*)' + #0 + '*.*' + #0 + #0;
+  Filter := AgentText('SQLite-Datenbank (*.sqlite)') + #0 + '*.sqlite' + #0 +
+            AgentText('Alle Dateien (*.*)') + #0 + '*.*' + #0 + #0;
 
   FillChar(Dialog, SizeOf(Dialog), 0);
   Dialog.lStructSize := SizeOf(Dialog);
@@ -1315,7 +1319,7 @@ begin
   Dialog.lpstrFile := @FileBuffer[0];
   Dialog.nMaxFile := FILE_BUFFER_CHARS;
   Dialog.lpstrInitialDir := PWideChar(InitialDir);
-  Dialog.lpstrTitle := 'MailNotes-Datenbank ausw' + WideChar($00E4) + 'hlen';
+  Dialog.lpstrTitle := PChar(AgentText('MailNotes-Datenbank auswählen'));
   Dialog.lpstrDefExt := 'sqlite';
   Dialog.Flags := OFN_EXPLORER or OFN_PATHMUSTEXIST or OFN_HIDEREADONLY;
 
@@ -1334,11 +1338,11 @@ begin
     NewPath := FHttpServer.ChangeDatabasePath(NewPath, Mode);
 
     if SameText(Mode, 'adopted') then
-      InfoText := 'Die vorhandene Datenbank wurde ' + WideChar($00FC) + 'bernommen.'
+      InfoText := AgentText('Die vorhandene Datenbank wurde übernommen.')
     else if SameText(Mode, 'moved') then
-      InfoText := 'Die bisherige Datenbank wurde an den neuen Ort kopiert und ' + WideChar($00FC) + 'bernommen.'
+      InfoText := AgentText('Die bisherige Datenbank wurde an den neuen Ort kopiert und übernommen.')
     else
-      InfoText := 'Der Datenbankpfad ist unver' + WideChar($00E4) + 'ndert.';
+      InfoText := AgentText('Der Datenbankpfad ist unverändert.');
 
     MessageBoxW(
       FWindowHandle,
@@ -1385,7 +1389,7 @@ begin
   begin
     MessageBoxW(
       FWindowHandle,
-      PWideChar('Die Updatesuche ist fehlgeschlagen.' + sLineBreak +
+      PWideChar(AgentText('Die Updatesuche ist fehlgeschlagen.') + sLineBreak +
         sLineBreak + CheckResult.ErrorMessage),
       'MailNotes Agent',
       MB_OK or MB_ICONERROR
@@ -1416,7 +1420,7 @@ begin
   begin
     Answer := MessageBoxW(
       FWindowHandle,
-      PWideChar('Eine neue Version ist verfügbar.' + sLineBreak + sLineBreak +
+      PWideChar(AgentText('Eine neue Version ist verfügbar.') + sLineBreak + sLineBreak +
         'Installiert: ' + CheckResult.CurrentVersion + sLineBreak +
         RSTrayIconVerfugbar + CheckResult.LatestVersion + sLineBreak + sLineBreak +
         RSTrayIconSollDasSetupJetztHeruntergeladenWerden),
@@ -1437,7 +1441,7 @@ begin
 
     Answer := MessageBoxW(
       FWindowHandle,
-      PWideChar('Das Setup ist bereit:' + sLineBreak +
+      PWideChar(AgentText('Das Setup ist bereit:') + sLineBreak +
         InstallerFile + sLineBreak + sLineBreak +
         RSTrayIconSollEsJetztGestartetWerden),
       'MailNotes Agent',
@@ -1458,7 +1462,7 @@ begin
     on E: Exception do
       MessageBoxW(
         FWindowHandle,
-        PWideChar('Das Update konnte nicht heruntergeladen oder gestartet werden.' +
+        PWideChar(AgentText('Das Update konnte nicht heruntergeladen oder gestartet werden.') +
           sLineBreak + sLineBreak + E.Message),
         'MailNotes Agent',
         MB_OK or MB_ICONERROR
@@ -1624,9 +1628,9 @@ begin
   if FUpdateAvailable then
   begin
     if FLatestVersion <> '' then
-      MenuText := 'Update verf' + WideChar($00FC) + 'gbar (' + FLatestVersion + ')...'
+      MenuText := AgentText('Update verfügbar (') + FLatestVersion + ')...'
     else
-      MenuText := 'Update verf' + WideChar($00FC) + 'gbar...';
+      MenuText := AgentText('Update verfügbar...');
 
     ModifyMenuW(
       FPopupMenu,
@@ -1756,9 +1760,9 @@ begin
 
     tsUpdateAvailable:
       if FLatestVersion <> '' then
-        Result := 'Update ' + FLatestVersion + ' verf' + WideChar($00FC) + 'gbar'
+        Result := AgentText('Update ') + FLatestVersion + AgentText(' verfügbar')
       else
-        Result := 'Update verf' + WideChar($00FC) + 'gbar';
+        Result := AgentText('Update verfügbar');
   else
     Result := RSTrayIconBereit;
   end;
@@ -1781,7 +1785,9 @@ end;
 
 procedure TMacMenuHandler.refreshAppearance(Timer: NSTimer);
 begin
-  if FOwner <> nil then FOwner.RefreshAppearance;
+  if FOwner <> nil then begin
+    if LanguageRestartDue then FOwner.RestartAfterRestore else FOwner.RefreshAppearance;
+  end;
 end;
 
 procedure TMacMenuHandler.menuWillOpen(menu:NSMenu);
@@ -2036,7 +2042,7 @@ begin
   FStatusItem := FStatusBar.statusItemWithLength(NSVariableStatusItemLength);
 
   if FStatusItem = nil then
-    raise Exception.Create('Das macOS-Men' + WideChar($00FC) + 'leistenicon konnte nicht angelegt werden.');
+    raise Exception.Create(AgentText('Das macOS-Menüleistenicon konnte nicht angelegt werden.'));
 
   // NSStatusBar hält das Statusitem nicht selbst fest. Ohne retain kann es
   // deshalb wieder aus der Menüleiste verschwinden.
@@ -2135,7 +2141,7 @@ begin
   if (BackupDirectory <> '') and TDirectory.Exists(BackupDirectory) then
     BackupCaption := RSTrayIconDatenbankSichern2
   else
-    BackupCaption := 'Datenbank sichern ' + WideChar($2026);
+    BackupCaption := AgentText('Datenbank sichern ') + WideChar($2026);
 
   MenuItem := TNSMenuItem.Wrap(
     TNSMenuItem.Alloc.initWithTitle(
@@ -2150,7 +2156,7 @@ begin
   MenuItem.release;
 
   MenuItem := TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(
-    StrToNSStr('Datenbank wiederherstellen ' + WideChar($2026)),
+    StrToNSStr(AgentText('Datenbank wiederherstellen ') + WideChar($2026)),
     sel_getUid('restoreDatabaseBackup'), StrToNSStr('')));
   MenuItem.setTarget(FMenuHandler.GetObjectID);
   FPopupMenu.addItem(MenuItem);
@@ -2158,7 +2164,7 @@ begin
 
   MenuItem := TNSMenuItem.Wrap(
     TNSMenuItem.Alloc.initWithTitle(
-      StrToNSStr('Backup-Ziel ' + WideChar($00E4) + 'ndern ' + WideChar($2026)),
+      StrToNSStr(AgentText('Backup-Ziel ändern ') + WideChar($2026)),
       sel_getUid('changeBackupDirectory'),
       StrToNSStr('')
     )
@@ -2213,7 +2219,7 @@ begin
 
   if NewImage = nil then
     raise Exception.CreateFmt(
-      'Das Men' + WideChar($00FC) + 'leistenicon wurde nicht gefunden: %s',
+      AgentText('Das Menüleistenicon wurde nicht gefunden: %s'),
       [ImagePath]
     );
 
@@ -2240,7 +2246,7 @@ begin
     if (BackupDirectory <> '') and TDirectory.Exists(BackupDirectory) then
       FBackupMenuItem.setTitle(StrToNSStr(RSTrayIconDatenbankSichern2))
     else
-      FBackupMenuItem.setTitle(StrToNSStr('Datenbank sichern ' + WideChar($2026)));
+      FBackupMenuItem.setTitle(StrToNSStr(AgentText('Datenbank sichern ') + WideChar($2026)));
   end;
 end;
 
@@ -2357,8 +2363,7 @@ begin
     ContentView.addSubview(VersionLabel);
     VersionLabel.release;
 
-    VersionLabel := NewLabel('Idea & written by Gerhard Waldhelm  ' + WideChar($00A9) +
-      ' Copyright 2026', 24, 324, 570, 20);
+    VersionLabel := NewLabel('Idea & written by Gerhard Waldhelm  © Copyright 2026', 24, 324, 570, 20);
     ContentView.addSubview(VersionLabel);
     VersionLabel.release;
 
@@ -2374,7 +2379,7 @@ begin
     ContentView.addSubview(AgentLink);
     AgentLink.release;
 
-    DatabaseLabel := NewLabel('Datenbank:', 24, 218, 570, 18);
+    DatabaseLabel := NewLabel(AgentText('Datenbank:'), 24, 218, 570, 18);
     ContentView.addSubview(DatabaseLabel);
     DatabaseLabel.release;
 
@@ -2387,7 +2392,7 @@ begin
     FDatabaseLink.release;
 
     ChangeButton := NewButton(
-      'Pfad ' + WideChar($00E4) + 'ndern ' + WideChar($2026),
+      AgentText('Pfad ändern ') + WideChar($2026),
       'changeDatabasePath',
       465, 191, 130, 26
     );
@@ -2406,7 +2411,7 @@ begin
     ContentView.addSubview(ConfigPathLabel);
     ConfigPathLabel.release;
 
-    DatabaseLabel := NewLabel('Backup-Ziel:', 24, 90, 570, 18);
+    DatabaseLabel := NewLabel(AgentText('Backup-Ziel:'), 24, 90, 570, 18);
     ContentView.addSubview(DatabaseLabel);
     DatabaseLabel.release;
 
@@ -2419,7 +2424,7 @@ begin
     FBackupDirectoryLink.release;
 
     ChangeButton := NewButton(
-      'Ziel ' + WideChar($00E4) + 'ndern ' + WideChar($2026),
+      AgentText('Ziel ändern ') + WideChar($2026),
       'changeBackupDirectory',
       465, 63, 130, 26
     );
@@ -2611,8 +2616,8 @@ begin
   ADirectory := '';
 
   Panel := TNSOpenPanel.Wrap(TNSOpenPanel.OCClass.openPanel);
-  Panel.setTitle(StrToNSStr('Backup-Ziel f' + WideChar($00FC) + 'r MailNotes ausw' + WideChar($00E4) + 'hlen'));
-  Panel.setPrompt(StrToNSStr('Ausw' + WideChar($00E4) + 'hlen'));
+  Panel.setTitle(StrToNSStr(AgentText('Backup-Ziel für MailNotes auswählen')));
+  Panel.setPrompt(StrToNSStr(AgentText('Auswählen')));
   Panel.setCanChooseDirectories(True);
   Panel.setCanChooseFiles(False);
   Panel.setAllowsMultipleSelection(False);
@@ -2666,7 +2671,7 @@ var
 begin
   if FHttpServer = nil then
   begin
-    ShowMacMessage('Backup fehlgeschlagen', 'Der HTTP-Server ist nicht verf' + WideChar($00FC) + 'gbar.');
+    ShowMacMessage(AgentText('Backup fehlgeschlagen'), AgentText('Der HTTP-Server ist nicht verfügbar.'));
     Exit;
   end;
 
@@ -2765,7 +2770,7 @@ begin
   end
   else if AAskRestart then
   begin
-    AddButton('Ja', 'restoreRestartYes', 256);
+    AddButton(AgentText('Ja'), 'restoreRestartYes', 256);
     AddButton(RSTrayIconNein, 'restoreRestartNo', 368);
   end
   else
@@ -2844,18 +2849,18 @@ begin
   if FHttpServer = nil then
   begin
     ShowMacMessage(
-      'Datenbankpfad kann nicht ge' + WideChar($00E4) + 'ndert werden.',
-      'Der HTTP-Server ist nicht verf' + WideChar($00FC) + 'gbar.'
+      AgentText('Datenbankpfad kann nicht geändert werden.'),
+      AgentText('Der HTTP-Server ist nicht verfügbar.')
     );
     Exit;
   end;
 
   Panel := TNSOpenPanel.Wrap(TNSOpenPanel.OCClass.openPanel);
-  Panel.setTitle(StrToNSStr('MailNotes-Datenbank ausw' + WideChar($00E4) + 'hlen'));
+  Panel.setTitle(StrToNSStr(AgentText('MailNotes-Datenbank auswählen')));
   Panel.setMessage(StrToNSStr(
-    'W' + WideChar($00E4) + 'hle einen Ordner f' + WideChar($00FC) + 'r MailNotes.sqlite oder eine vorhandene SQLite-Datenbank aus.'
+    AgentText('Wähle einen Ordner für MailNotes.sqlite oder eine vorhandene SQLite-Datenbank aus.')
   ));
-  Panel.setPrompt(StrToNSStr('Ausw' + WideChar($00E4) + 'hlen'));
+  Panel.setPrompt(StrToNSStr(AgentText('Auswählen')));
   Panel.setCanChooseDirectories(True);
   Panel.setCanChooseFiles(True);
   Panel.setAllowsMultipleSelection(False);
@@ -2881,11 +2886,11 @@ begin
       FDatabaseLink.setTitle(StrToNSStr(NewPath));
 
     if SameText(Mode, 'adopted') then
-      InfoText := 'Die vorhandene Datenbank wurde ' + WideChar($00FC) + 'bernommen.'
+      InfoText := AgentText('Die vorhandene Datenbank wurde übernommen.')
     else if SameText(Mode, 'moved') then
-      InfoText := 'Die bisherige Datenbank wurde an den neuen Ort kopiert und ' + WideChar($00FC) + 'bernommen.'
+      InfoText := AgentText('Die bisherige Datenbank wurde an den neuen Ort kopiert und übernommen.')
     else
-      InfoText := 'Der Datenbankpfad ist unver' + WideChar($00E4) + 'ndert.';
+      InfoText := AgentText('Der Datenbankpfad ist unverändert.');
 
     ShowMacMessage(
       RSTrayIconDatenbankpfadAktualisiert,
@@ -2894,7 +2899,7 @@ begin
   except
     on E: Exception do
       ShowMacMessage(
-        'Datenbankpfad konnte nicht ge' + WideChar($00E4) + 'ndert werden.',
+        AgentText('Datenbankpfad konnte nicht geändert werden.'),
         E.Message
       );
   end;

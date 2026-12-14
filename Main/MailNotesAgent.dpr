@@ -26,6 +26,8 @@ uses
   FireDAC.Phys.SQLiteWrapper.Stat,
   {$ENDIF}
   uAppPaths in 'uAppPaths.pas',
+  uLanguageSettings in 'uLanguageSettings.pas',
+  uLanguageRestart in 'uLanguageRestart.pas',
   uAgentText in 'uAgentText.pas',
   uAddinDeploy in 'uAddinDeploy.pas',
   uAppInfo in 'uAppInfo.pas',
@@ -65,12 +67,12 @@ begin
 {$IF Defined(MSWINDOWS)}
   MessageBox(
     0,
-    PChar('MailNotes Agent v' + TAppInfo.Version + ' läuft bereits.'),
+    PChar('MailNotes Agent v' + TAppInfo.Version + AgentText(' läuft bereits.')),
     'MailNotes Agent',
     MB_OK or MB_ICONINFORMATION
   );
 {$ELSE}
-  Writeln('MailNotes Agent v' + TAppInfo.Version + ' läuft bereits.');
+  Writeln('MailNotes Agent v' + TAppInfo.Version + AgentText(' läuft bereits.'));
 {$ENDIF}
 end;
 
@@ -103,11 +105,12 @@ var
   CommandUtf8: UTF8String;
 {$ENDIF}
 begin
+  if LanguageRestartDue then begin LaunchLanguageRestart;Exit;end;
 {$IF Defined(MSWINDOWS)}
   Executable := ParamStr(0);
   if ShellExecute(0, 'open', PChar(Executable), nil,
     PChar(ExtractFilePath(Executable)), SW_SHOWNORMAL) <= 32 then
-    ShowStartupError('MailNotesAgent konnte nicht neu gestartet werden.');
+    ShowStartupError(AgentText('MailNotesAgent konnte nicht neu gestartet werden.'));
 {$ELSEIF Defined(MACOS)}
   // Dem beendeten Prozess Zeit geben, bevor die neue Instanz die
   // Single-Instance-Sperre anfordert. Auch Pfade mit Leerzeichen beachten.
@@ -117,7 +120,7 @@ begin
     #39 + ') >/dev/null 2>&1 &';
   CommandUtf8 := UTF8String(Command);
   if MacSystem(PAnsiChar(CommandUtf8)) <> 0 then
-    ShowStartupError('MailNotesAgent konnte nicht neu gestartet werden.');
+    ShowStartupError(AgentText('MailNotesAgent konnte nicht neu gestartet werden.'));
 {$ENDIF}
 end;
 
@@ -152,7 +155,7 @@ begin
         TAddinDeploy.EnsureInstalled;
       except
         on E: Exception do
-          Writeln('MailNotes Warnung: Add-in-Bereitstellung fehlgeschlagen: ' + E.Message);
+          Writeln(AgentText('MailNotes Warnung: Add-in-Bereitstellung fehlgeschlagen: ') + E.Message);
       end;
 {$ENDIF}
 
@@ -175,7 +178,7 @@ begin
       begin
         TMNDiagnostics.Error('Agent', E.ClassName + ': ' + E.Message);
         ShowStartupError(
-          'MailNotes Agent konnte nicht gestartet werden.' +
+          AgentText('MailNotes Agent konnte nicht gestartet werden.') +
           sLineBreak + sLineBreak + E.Message
         );
       end;

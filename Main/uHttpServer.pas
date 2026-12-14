@@ -35,7 +35,7 @@ uses
   uRuntimeConfig,
   uGML,
   uGraphAccounts,
-  uDiagnostics, uFileLinkWindow;
+  uDiagnostics, uFileLinkWindow, uLanguageSettings, uLanguageRestart;
 
 type
   THttpServer = class
@@ -74,6 +74,7 @@ type
     procedure HandleFileLinks(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandlePing(AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleHistory(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+    procedure HandleLanguage(ARequestInfo:TIdHTTPRequestInfo;AResponseInfo:TIdHTTPResponseInfo);
     procedure HandleAppearance(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleVersion(AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleStats(AResponseInfo: TIdHTTPResponseInfo);
@@ -256,13 +257,13 @@ begin
   begin
     if not TFile.Exists(TAppPaths.TlsCertificateFile) then
       raise Exception.CreateFmt(
-        'TLS-Zertifikat nicht gefunden: %s',
+        AgentText('TLS-Zertifikat nicht gefunden: %s'),
         [TAppPaths.TlsCertificateFile]
       );
 
     if not TFile.Exists(TAppPaths.TlsPrivateKeyFile) then
       raise Exception.CreateFmt(
-        'TLS-Schlüssel nicht gefunden: %s',
+        AgentText('TLS-Schlüssel nicht gefunden: %s'),
         [TAppPaths.TlsPrivateKeyFile]
       );
 
@@ -388,6 +389,8 @@ begin
      TryServeAddinFile(ARequestInfo, AResponseInfo) then
     Exit;
 
+  if (SameText(ARequestInfo.Document, '/language') or SameText(ARequestInfo.Document, '/language/restart')) then
+  begin HandleLanguage(ARequestInfo,AResponseInfo);Exit;end;
   if SameText(ARequestInfo.Document, '/appearance') then
   begin HandleAppearance(ARequestInfo, AResponseInfo);Exit;end;
 
@@ -785,6 +788,25 @@ begin
   end;
 end;
 
+procedure THttpServer.HandleLanguage(ARequestInfo:TIdHTTPRequestInfo;AResponseInfo:TIdHTTPResponseInfo);
+var Origin,Scheme,Value:string;
+begin
+  Origin:=ARequestInfo.RawHeaders.Values['Origin'];if TRuntimeConfig.UseHttps then Scheme:='https://' else Scheme:='http://';
+  if (Origin<>'') and not TRuntimeConfig.IsAllowedCorsOrigin(Origin) and
+    not SameText(Origin,Scheme+'localhost:'+TRuntimeConfig.HttpPort.ToString) and
+    not SameText(Origin,Scheme+'127.0.0.1:'+TRuntimeConfig.HttpPort.ToString) then begin SendJson(AResponseInfo,'{"error":"origin_not_allowed"}',403);Exit;end;
+  if SameText(ARequestInfo.Command,'POST') then begin
+    if ARequestInfo.RawHeaders.Values['X-MailNotes-Language']<>'1' then begin SendJson(AResponseInfo,'{"error":"missing_language_header"}',403);Exit;end;
+    if SameText(ARequestInfo.Document,'/language/restart') then begin
+      ScheduleLanguageRestart;SendJson(AResponseInfo,'{"ok":true}');Exit;
+    end;
+    Value:=ARequestInfo.Params.Values['language'];
+    if (Value<>'auto') and (Value<>'de') and (Value<>'en') and (Value<>'nl') then begin SendJson(AResponseInfo,'{"error":"invalid_language"}',400);Exit;end;
+    TLanguageSettings.SetLanguage(Value);
+  end else if not SameText(ARequestInfo.Command,'GET') or SameText(ARequestInfo.Document,'/language/restart') then begin SendJson(AResponseInfo,'{"error":"method_not_allowed"}',405);Exit;end;
+  SendJson(AResponseInfo,TLanguageSettings.Json);
+end;
+
 procedure THttpServer.HandleAppearance(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
 var Style, Origin, Scheme: string;
 begin
@@ -1083,7 +1105,7 @@ begin
       if Length(Paths)>0 then begin
         try
           FDatabase.AddFileLinks(S.MailID,S.NoteID,Paths,TAppInfo.PlatformName);
-          FEditorWindow.Session.FilesSaved(Token,Length(Paths).ToString+' Datei(en) verknuepft.',True);
+          FEditorWindow.Session.FilesSaved(Token,Length(Paths).ToString+AgentText(' Datei(en) verknuepft.'),True);
         except on E:Exception do FEditorWindow.Session.FilesSaved(Token,RSHttpServerDateienKonntenNichtVerknuepftWerden+E.Message,False);end;
       end;
       S:=FEditorWindow.Session.Snapshot(Token);N:=FDatabase.FindByMailNotesID(S.MailID);
@@ -2735,7 +2757,7 @@ begin
   AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Origin'] := Origin;
   AResponseInfo.CustomHeaders.Values['Vary'] := 'Origin';
   AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Methods'] := 'GET, POST, DELETE, OPTIONS';
-  AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Headers'] := 'Content-Type, X-MailNotes-FileLinks, X-MailNotes-Appearance, X-MailNotes-Lock, X-MailNotes-Editor, X-MailNotes-Sticky, X-MailNotes-Editor-Session';
+  AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Headers'] := 'Content-Type, X-MailNotes-Language, X-MailNotes-FileLinks, X-MailNotes-Appearance, X-MailNotes-Lock, X-MailNotes-Editor, X-MailNotes-Sticky, X-MailNotes-Editor-Session';
   AResponseInfo.CustomHeaders.Values['Access-Control-Max-Age'] := '600';
 end;
 
