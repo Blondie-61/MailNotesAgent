@@ -279,33 +279,8 @@ begin
   Result := MinutesBetween(Now, LastTime) >= (AIntervalHours * 60);
 end;
 
-function TBackupScheduler.DatabaseChangedSinceLastBackup: Boolean;
-var
-  LastBackup: string;
-  LastBackupTime: TDateTime;
-  DatabaseFile: string;
-  WalFile: string;
-
-  function ChangedAfterBackup(const AFileName: string): Boolean;
-  begin
-    Result := TFile.Exists(AFileName) and
-      (TFile.GetLastWriteTime(AFileName) > LastBackupTime);
-  end;
-
-begin
-  LastBackup := TAppPaths.LastSuccessfulBackup;
-  if (LastBackup = '') or not TFile.Exists(LastBackup) then
-    Exit(True);
-
-  LastBackupTime := TFile.GetLastWriteTime(LastBackup);
-  DatabaseFile := TAppPaths.DatabaseFile;
-  WalFile := DatabaseFile + '-wal';
-
-  // SQLite kann Änderungen in der Hauptdatei oder im WAL halten.
-  // Die SHM-Datei wird nicht berücksichtigt, weil sie sich auch
-  // bei reinen Lesezugriffen ändern kann.
-  Result := ChangedAfterBackup(DatabaseFile) or ChangedAfterBackup(WalFile);
-end;
+function TBackupScheduler.DatabaseChangedSinceLastBackup:Boolean;
+begin Result:=FHttpServer.BackupDataChanged;end;
 
 procedure TBackupScheduler.TryAutomaticBackup;
 var

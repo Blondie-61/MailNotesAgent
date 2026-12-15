@@ -9,6 +9,7 @@ uses
   Winapi.ActiveX, Vcl.Controls,
   uUpdater,
   uHttpServer,
+  uReminderTargets, System.Generics.Collections, System.SysUtils, uMacReminderActions, uWindowsReminderActions, uReminderProtocol,
   uBackupScheduler, uReminderScheduler;
 
 function SetMenuDefaultItem(
@@ -24,6 +25,7 @@ uses
   Macapi.Foundation,
   Macapi.ObjectiveC,
   uHttpServer,
+  uReminderTargets, System.Generics.Collections, System.SysUtils, uMacReminderActions, uWindowsReminderActions, uReminderProtocol,
   uBackupScheduler, uReminderScheduler;
 {$ENDIF}
 
@@ -105,6 +107,10 @@ type
   TTrayIcon = class
   private
     FReminderScheduler: TReminderScheduler;
+    FReminderLock:TObject;
+    FReminderQueue:TQueue<TReminderTargets>;
+{$IFDEF MSWINDOWS}FActiveReminderTargets:TReminderTargets;FWindowsReminderActions:TWindowsReminderActions;{$ENDIF}
+{$IFDEF MACOS}FReminderActions:TMacReminderActions;{$ENDIF}
     FState: TTrayState;
     FIconStyle: string;
     FRestartRequested: Boolean;
@@ -206,6 +212,10 @@ type
 {$ENDIF}
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
     procedure ShowNotification(const Text:string);
+    procedure QueueReminderTargets(const Targets:TReminderTargets);
+    procedure DeliverReminderTargets;
+    procedure ActivateReminderTarget(const Target:TReminderTarget;CloseNote:Boolean);
+{$IFDEF MSWINDOWS}procedure OpenReminderTargets;{$ENDIF}
     procedure RefreshStickyMenu;
     procedure RefreshAppearance;
 {$ENDIF}
@@ -233,7 +243,7 @@ type
 implementation
 
 uses
-  uAgentText, System.SysUtils, System.JSON, System.DateUtils,
+  uAgentText, System.JSON, System.DateUtils,
   System.IOUtils,
   uAppPaths, uIconAppearance, uDiagnostics, uLanguageSettings, uLanguageRestart
 {$IF Defined(MSWINDOWS)}
@@ -256,6 +266,11 @@ uses
 {$ENDIF}
   ;
 
+{$IFDEF MSWINDOWS}
+// With TPM_RETURNCMD the API returns a command ID, not a Boolean.
+function ReminderPopupCommand(Menu:HMENU;Flags:UINT;X,Y,Reserved:Integer;Owner:HWND;Rect:Pointer):UINT;stdcall;
+  external user32 name 'TrackPopupMenu';
+{$ENDIF}
 {$IFDEF MACOS}
 type
   IStickyMenuDelegateTarget = interface(NSMenu)
@@ -459,6 +474,7 @@ end;
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
 procedure TTrayIcon.RefreshAppearance;
 begin
+  DeliverReminderTargets;
   try
     if (FIconStyle <> TIconAppearance.Style)
 {$IF Defined(MSWINDOWS)}
@@ -469,6 +485,72 @@ begin
 end;
 {$ENDIF}
 
+procedure TTrayIcon.QueueReminderTargets(const Targets:TReminderTargets);
+begin
+  if Length(Targets)=0 then Exit;
+  TMonitor.Enter(FReminderLock);
+  try FReminderQueue.Enqueue(Copy(Targets));finally TMonitor.Exit(FReminderLock);end;
+end;
+procedure TTrayIcon.DeliverReminderTargets;
+var Targets:TReminderTargets;Text:string;
+begin
+{$IFDEF MACOS}if FReminderActions<>nil then FReminderActions.ProcessActions;{$ENDIF}
+{$IFDEF MSWINDOWS}
+  if FWindowsReminderActions=nil then Exit;
+  while TReminderProtocol.TakePending(Targets) do begin
+    FActiveReminderTargets:=Targets;OpenReminderTargets;
+  end;
+{$ENDIF}
+  TMonitor.Enter(FReminderLock);
+  try if FReminderQueue.Count=0 then Exit;Targets:=FReminderQueue.Peek;
+  finally TMonitor.Exit(FReminderLock);end;
+  try
+{$IFDEF MACOS}
+    for var Target in Targets do begin
+      if Target.Kind='sticky' then Text:=RSTrayIconEineDesktopNotizErinnertDich else Text:=RSReminderDueOne;
+      FReminderActions.Deliver(Target,Text);
+    end;
+{$ELSEIF Defined(MSWINDOWS)}
+    if Length(Targets)=1 then begin
+      if Targets[0].Kind='sticky' then Text:=RSTrayIconEineDesktopNotizErinnertDich else Text:=RSReminderDueOne;
+      if Targets[0].Title<>'' then Text:=Text+sLineBreak+Targets[0].Title;
+    end else if Targets[0].Kind='sticky' then Text:=Format(RSStickyReminderMany,[Length(Targets)])
+    else Text:=Format(RSReminderDueMany,[Length(Targets)]);
+    FWindowsReminderActions.Deliver(Targets,Text);
+{$ENDIF}
+    TMonitor.Enter(FReminderLock);try FReminderQueue.Dequeue;finally TMonitor.Exit(FReminderLock);end;
+  except on E:Exception do TMNDiagnostics.Error('NotificationDelivery',E.Message);end;
+end;
+procedure TTrayIcon.ActivateReminderTarget(const Target:TReminderTarget;CloseNote:Boolean);
+begin
+  try FHttpServer.ActivateReminderTarget(Target,CloseNote);
+  except on E:Exception do begin
+    TMNDiagnostics.Error('NotificationAction',E.Message);
+{$IFDEF MSWINDOWS}MessageBox(FWindowHandle,PChar(E.Message),PChar(AgentText('Erinnerung öffnen')),MB_OK or MB_ICONINFORMATION);
+{$ELSEIF Defined(MACOS)}ShowMacMessage(AgentText('Erinnerung öffnen'),E.Message);{$ENDIF}
+  end;end;
+end;
+{$IFDEF MSWINDOWS}
+procedure TTrayIcon.OpenReminderTargets;
+var Targets:TReminderTargets;Menu:HMENU;P:TPoint;Selected:UINT;Title:string;
+begin
+  Targets:=FActiveReminderTargets;FActiveReminderTargets:=nil;
+  if Length(Targets)=0 then Exit;
+  if Length(Targets)=1 then begin ActivateReminderTarget(Targets[0],False);Exit;end;
+  Menu:=CreatePopupMenu;
+  try
+    for var I:=0 to High(Targets) do begin
+      Title:=Targets[I].Title.Replace(#13,' ').Replace(#10,' ').Replace('&','&&');
+      if Title='' then Title:=AgentText('Notiz anzeigen');
+      if Length(Title)>80 then Title:=Copy(Title,1,79)+#$2026;
+      AppendMenu(Menu,MF_STRING,I+1,PChar(Title));
+    end;
+    GetCursorPos(P);SetForegroundWindow(FWindowHandle);
+    Selected:=ReminderPopupCommand(Menu,TPM_RETURNCMD or TPM_NONOTIFY,P.X,P.Y,0,FWindowHandle,nil);
+    if (Selected>0) and (Selected<=UINT(Length(Targets))) then ActivateReminderTarget(Targets[Selected-1],False);
+  finally DestroyMenu(Menu);end;
+end;
+{$ENDIF}
 procedure TTrayIcon.ShowReminderNotification(const Count: Integer);
 begin
   if Count=1 then ShowNotification(RSReminderDueOne)
@@ -557,6 +639,9 @@ constructor TTrayIcon.Create(AHttpServer: THttpServer);
 begin
   inherited Create;
 
+  FReminderLock:=TObject.Create;FReminderQueue:=TQueue<TReminderTargets>.Create;
+{$IFDEF MACOS}FReminderActions:=TMacReminderActions.Create(ActivateReminderTarget);{$ENDIF}
+{$IFDEF MSWINDOWS}FWindowsReminderActions:=TWindowsReminderActions.Create;{$ENDIF}
   FHttpServer := AHttpServer;
   FRestartRequested := False;
   FBackupScheduler := nil;
@@ -577,11 +662,11 @@ begin
 //  FBackupScheduler := TBackupScheduler.Create(FHttpServer);
   FBackupScheduler := TBackupScheduler.Create(FHttpServer);
   FBackupScheduler.Start;
-  FHttpServer.SetStickyReminderNotifier(procedure(Count:Integer) begin ShowStickyReminderNotification(Count);end);
+  FHttpServer.SetStickyReminderTargetNotifier(QueueReminderTargets);
   FReminderScheduler := TReminderScheduler.Create(FHttpServer,
-    procedure(Count: Integer)
+    procedure(const Targets:TReminderTargets)
     begin
-      ShowReminderNotification(Count);
+      QueueReminderTargets(Targets);
     end);
   FReminderScheduler.Start;
 
@@ -595,9 +680,12 @@ end;
 
 destructor TTrayIcon.Destroy;
 begin
-  if FHttpServer<>nil then FHttpServer.SetStickyReminderNotifier(nil);
+  if FHttpServer<>nil then FHttpServer.SetStickyReminderTargetNotifier(nil);
   if FWindowHandle <> 0 then KillTimer(FWindowHandle, TIMER_APPEARANCE);
   FReminderScheduler.Free;
+{$IFDEF MACOS}FReminderActions.Free;{$ENDIF}
+{$IFDEF MSWINDOWS}FWindowsReminderActions.Free;{$ENDIF}
+  FReminderQueue.Free;FReminderLock.Free;
   if FBackupScheduler <> nil then
   begin
     FBackupScheduler.Stop;
@@ -1248,7 +1336,7 @@ begin
   FillChar(Dialog, SizeOf(Dialog), 0);
   FillChar(FileBuffer, SizeOf(FileBuffer), 0);
   InitialDir := TAppPaths.BackupDirectory;
-  FilterText := AgentText('SQLite-Sicherungen (*.sqlite)') + #0 + '*.sqlite' + #0 +
+  FilterText := AgentText('MailNotes-Sicherungen (*.zip;*.sqlite)') + #0 + '*.zip;*.sqlite' + #0 +
     AgentText('Alle Dateien (*.*)') + #0 + '*.*' + #0#0;
   Dialog.lStructSize := SizeOf(Dialog);
   Dialog.hwndOwner := FWindowHandle;
@@ -1975,6 +2063,9 @@ begin
   FStatusImage := nil;
   FInfoWindow := nil;
   FRestoreResultWindow := nil;
+  FReminderLock:=TObject.Create;FReminderQueue:=TQueue<TReminderTargets>.Create;
+{$IFDEF MACOS}FReminderActions:=TMacReminderActions.Create(ActivateReminderTarget);{$ENDIF}
+{$IFDEF MSWINDOWS}FWindowsReminderActions:=TWindowsReminderActions.Create;{$ENDIF}
   FHttpServer := AHttpServer;
   FRestartRequested := False;
   FDatabaseLink := nil;
@@ -1995,11 +2086,11 @@ begin
   if FAppearanceTimer <> nil then FAppearanceTimer.retain;
   FBackupScheduler := TBackupScheduler.Create(FHttpServer);
   FBackupScheduler.Start;
-  FHttpServer.SetStickyReminderNotifier(procedure(Count:Integer) begin ShowStickyReminderNotification(Count);end);
+  FHttpServer.SetStickyReminderTargetNotifier(QueueReminderTargets);
   FReminderScheduler := TReminderScheduler.Create(FHttpServer,
-    procedure(Count: Integer)
+    procedure(const Targets:TReminderTargets)
     begin
-      ShowReminderNotification(Count);
+      QueueReminderTargets(Targets);
     end);
   FReminderScheduler.Start;
 end;
@@ -2007,10 +2098,13 @@ end;
 
 destructor TTrayIcon.Destroy;
 begin
-  if FHttpServer<>nil then FHttpServer.SetStickyReminderNotifier(nil);
+  if FHttpServer<>nil then FHttpServer.SetStickyReminderTargetNotifier(nil);
   if FAppearanceTimer <> nil then
   begin FAppearanceTimer.invalidate;FAppearanceTimer.release;FAppearanceTimer := nil;end;
   FReminderScheduler.Free;
+{$IFDEF MACOS}FReminderActions.Free;{$ENDIF}
+{$IFDEF MSWINDOWS}FWindowsReminderActions.Free;{$ENDIF}
+  FReminderQueue.Free;FReminderLock.Free;
   CloseRestoreResult;
   if FBackupScheduler <> nil then
   begin
@@ -2141,7 +2235,7 @@ begin
   if (BackupDirectory <> '') and TDirectory.Exists(BackupDirectory) then
     BackupCaption := RSTrayIconDatenbankSichern2
   else
-    BackupCaption := AgentText('Datenbank sichern ') + WideChar($2026);
+    BackupCaption := AgentText('MailNotes sichern ') + WideChar($2026);
 
   MenuItem := TNSMenuItem.Wrap(
     TNSMenuItem.Alloc.initWithTitle(
@@ -2246,7 +2340,7 @@ begin
     if (BackupDirectory <> '') and TDirectory.Exists(BackupDirectory) then
       FBackupMenuItem.setTitle(StrToNSStr(RSTrayIconDatenbankSichern2))
     else
-      FBackupMenuItem.setTitle(StrToNSStr(AgentText('Datenbank sichern ') + WideChar($2026)));
+      FBackupMenuItem.setTitle(StrToNSStr(AgentText('MailNotes sichern ') + WideChar($2026)));
   end;
 end;
 
@@ -2947,8 +3041,11 @@ end;
 
 destructor TTrayIcon.Destroy;
 begin
-  if FHttpServer<>nil then FHttpServer.SetStickyReminderNotifier(nil);
+  if FHttpServer<>nil then FHttpServer.SetStickyReminderTargetNotifier(nil);
   FReminderScheduler.Free;
+{$IFDEF MACOS}FReminderActions.Free;{$ENDIF}
+{$IFDEF MSWINDOWS}FWindowsReminderActions.Free;{$ENDIF}
+  FReminderQueue.Free;FReminderLock.Free;
   inherited;
 end;
 

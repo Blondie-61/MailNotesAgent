@@ -52,5 +52,20 @@
   "MailNotesAgent konnte nicht neu gestartet werden.": "MailNotesAgent konnte nicht neu gestartet werden.",
   "MailNotes Warnung: Add-in-Bereitstellung fehlgeschlagen: ": "MailNotes Warnung: Add-in-Bereitstellung fehlgeschlagen: ",
   "MailNotes Agent konnte nicht gestartet werden.": "MailNotes Agent konnte nicht gestartet werden.",
-  " eingerichtet.": " eingerichtet."
+  " eingerichtet.": " eingerichtet.",
+  "Die MailNotes-Sicherung ist unvollständig oder beschädigt.": "Die MailNotes-Sicherung ist unvollständig oder beschädigt.",
+  "Bitte schließen Sie vor der Wiederherstellung alle MailNotes-Editoren und Haftnotizen.": "Bitte schließen Sie vor der Wiederherstellung alle MailNotes-Editoren und Haftnotizen.",
+  "Eine MailNotes-Sicherung oder Wiederherstellung läuft bereits.": "Eine MailNotes-Sicherung oder Wiederherstellung läuft bereits.",
+  "MailNotes-Sicherungen (*.zip;*.sqlite)": "MailNotes-Sicherungen (*.zip;*.sqlite)",
+  "MailNotes sichern ": "MailNotes sichern ",
+  "Ungültiger Notiz-Link.": "Ungültiger Notiz-Link.",
+  "Die verknüpfte Desktopnotiz existiert nicht mehr.": "Die verknüpfte Desktopnotiz existiert nicht mehr.",
+  "Notizlinks stehen nur in Desktopnotizen zur Verfügung.": "Notizlinks stehen nur in Desktopnotizen zur Verfügung.",
+  "Notiz anzeigen": "Notiz anzeigen",
+  "Notiz schließen": "Notiz schließen",
+  "Optionen": "Optionen",
+  "Diese Notiz ist nicht mehr vorhanden.": "Diese Notiz ist nicht mehr vorhanden.",
+  "Erinnerung öffnen": "Erinnerung öffnen",
+  "Notiz konnte nicht geöffnet werden.": "Notiz konnte nicht geöffnet werden.",
+  "Ungültiger Benachrichtigungsaufruf.": "Ungültiger Benachrichtigungsaufruf."
 }

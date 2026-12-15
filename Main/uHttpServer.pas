@@ -2,8 +2,9 @@
 
 interface
 
-uses
+uses uReminderTargets,
   System.SysUtils,
+  System.Hash,
   System.Classes,
   System.DateUtils,
   System.IOUtils,
@@ -35,7 +36,7 @@ uses
   uRuntimeConfig,
   uGML,
   uGraphAccounts,
-  uDiagnostics, uFileLinkWindow, uLanguageSettings, uLanguageRestart;
+  uDiagnostics, uFileLinkWindow, uLanguageSettings, uLanguageRestart, uFullBackup,uStickyLinks;
 
 type
   THttpServer = class
@@ -46,6 +47,7 @@ type
 {$ENDIF}
     FDatabase: TDatabase;
     FDatabaseLock: TObject;
+    FBackupLock:TObject;
     FGraphSignInRequested: TProc;
     FLogLock: TObject;
     FFileWindow: TFileLinkWindow;
@@ -62,6 +64,8 @@ type
     FPendingOpenSubject: string;
     FPendingOpenExpiresAt: TDateTime;
 
+    function BackupFingerprint:string;
+    procedure CaptureBackup(const Directory:string;const Captured:TProc<string>=nil);
     procedure HandleServerException(AContext: TIdContext; AException: Exception);
     procedure HandleCommandGet(AContext: TIdContext; ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
@@ -128,7 +132,7 @@ type
 {$IF Defined(MAILNOTES_EDITOR_UI_TEST)}
     procedure CaptureEditorPreview(const FileName:string);
 {$ENDIF}
-    {$IF Defined(MAILNOTES_STICKY_TEST)}function StickyImageFileForTest(const ID,Path:string):Boolean;function StickyClipboardImageForTest(const ID:string;const Data:TBytes):Boolean;procedure StickyContextForTest(Value:TJSONObject);procedure StickyTickForTest;function StickyVisibleForTest(const ID:string):Boolean;function StickyFocusedForTest(const ID:string):Boolean;function StickySpacesForTest(const ID:string):Boolean;procedure ResizeStickyForTest(const ID:string;Width,Height:Integer);function StickyStoredForTest(const ID:string):TJSONObject;function StickySnapshotForTest(const ID:string):TEditorSnapshot;function StickyAppearanceForTest(const ID:string;Opacity:Integer;Ghost:Boolean):Boolean;
+    {$IF Defined(MAILNOTES_STICKY_TEST)}function ReminderEditorSnapshotForTest:TEditorSnapshot;function StickyImageFileForTest(const ID,Path:string):Boolean;function StickyClipboardImageForTest(const ID:string;const Data:TBytes):Boolean;procedure StickyContextForTest(Value:TJSONObject);procedure StickyTickForTest;function StickyVisibleForTest(const ID:string):Boolean;function StickyFocusedForTest(const ID:string):Boolean;function StickySpacesForTest(const ID:string):Boolean;procedure ResizeStickyForTest(const ID:string;Width,Height:Integer);function StickyStoredForTest(const ID:string):TJSONObject;function StickySnapshotForTest(const ID:string):TEditorSnapshot;function StickyAppearanceForTest(const ID:string;Opacity:Integer;Ghost:Boolean):Boolean;
     function StickyFrameForTest(const ID:string):Boolean;procedure CaptureStickyForTest(const ID,FileName:string);{$ENDIF}
     constructor Create(ADatabase: TDatabase);
     destructor Destroy; override;
@@ -141,9 +145,13 @@ type
     procedure OpenStickyNote(const ID:string);
     procedure ToggleStickyNote(const ID:string);
     procedure NotifyDueReminders(const Notify: TProc<Integer>);
+    procedure NotifyDueReminderTargets(const Notify:TReminderTargetNotifier);
+    procedure SetStickyReminderTargetNotifier(const Notify:TReminderTargetNotifier);
+    procedure ActivateReminderTarget(const Target:TReminderTarget;CloseNote:Boolean);
     procedure Start;
     procedure Stop;
     function ChangeDatabasePath(const APath: string; out AMode: string): string;
+    function BackupDataChanged:Boolean;
     function CreateDatabaseBackup(const ADestinationDirectory: string; const ARetentionCount: Integer = 0): string;
     function RestoreDatabaseBackup(const ABackupFile: string): string;
     property Database: TDatabase read FDatabase;
@@ -166,6 +174,44 @@ uAgentText, {$IF Defined(MSWINDOWS)}
 procedure THttpServer.CaptureEditorPreview(const FileName:string);
 begin FEditorWindow.CapturePreview(FileName);end;
 {$ENDIF}
+procedure THttpServer.SetStickyReminderTargetNotifier(const Notify:TReminderTargetNotifier);
+begin FStickyWindows.SetReminderTargetNotifier(Notify);end;
+procedure THttpServer.NotifyDueReminderTargets(const Notify:TReminderTargetNotifier);
+begin
+  TMonitor.Enter(FDatabaseLock);
+  try FDatabase.NotifyDueReminderTargets(Notify);finally TMonitor.Exit(FDatabaseLock);end;
+end;
+procedure THttpServer.ActivateReminderTarget(const Target:TReminderTarget;CloseNote:Boolean);
+var N:TNote;D:TJSONObject;BaseURL:string;
+begin
+  // Native notification payloads contain identifiers only. Always re-read the
+  // current record; never create a deleted note or execute a URL from a payload.
+  TMonitor.Enter(FDatabaseLock);
+  try
+    if Target.Kind='sticky' then begin
+      D:=FStickyWindows.Store.Get(Target.ID);
+      try
+        if CloseNote then begin
+          if D.GetValue<string>('reminderUtc','')=Target.DueUTC then FStickyWindows.RequestHide(Target.ID);
+        end else FStickyWindows.Open(Target.ID);
+      finally D.Free;end;
+    end else if Target.Kind='mail' then begin
+      N:=FDatabase.FindByMailNotesID(Target.ID);
+      try
+        if (N=nil) or (N.ID=0) or N.IsDeleted then raise Exception.Create(AgentText('Diese Notiz ist nicht mehr vorhanden.'));
+        if CloseNote then begin
+          if (FEditorWindow.Session.Snapshot.State='open') and
+             (FEditorWindow.Session.Snapshot.MailID=Target.ID) then FEditorWindow.Session.RequestClose;
+        end else begin
+          if TRuntimeConfig.UseHttps then BaseURL:='https://' else BaseURL:='http://';
+          BaseURL:=BaseURL+'localhost:'+TRuntimeConfig.HttpPort.ToString+'/';
+          FEditorWindow.Session.BeginEdit(Target.ID,N.Subject,BaseURL,N.ID,FEditorGeneration,False);
+          FEditorWindow.Show;
+        end;
+      finally N.Free;end;
+    end;
+  finally TMonitor.Exit(FDatabaseLock);end;
+end;
 procedure THttpServer.SetStickyReminderNotifier(const Notify:TProc<Integer>);
 begin FStickyWindows.SetReminderNotifier(Notify);end;
 procedure THttpServer.NotifyDueReminders(const Notify: TProc<Integer>);
@@ -179,6 +225,8 @@ begin
 end;
 
 {$IF Defined(MAILNOTES_STICKY_TEST)}
+function THttpServer.ReminderEditorSnapshotForTest:TEditorSnapshot;
+begin Result:=FEditorWindow.Session.Snapshot;end;
 function THttpServer.StickyImageFileForTest(const ID,Path:string):Boolean;begin Result:=FStickyWindows.TestImageFile(ID,Path);end;
 function THttpServer.StickyClipboardImageForTest(const ID:string;const Data:TBytes):Boolean;begin Result:=FStickyWindows.TestClipboardImage(ID,Data);end;
 procedure THttpServer.StickyContextForTest(Value:TJSONObject);begin FStickyWindows.TestContext(Value);end;
@@ -202,6 +250,7 @@ begin
   inherited Create;
   FDatabase := ADatabase;
   FDatabaseLock := TObject.Create;
+  FBackupLock:=TObject.Create;
   FLogLock := TObject.Create;
   FFileWindow := TFileLinkWindow.Create;
   FEditorWindow := TNoteEditorWindow.Create;
@@ -243,6 +292,7 @@ begin
     FFileWindow.Free;
     FLogLock.Free;
     FDatabaseLock.Free;
+    FBackupLock.Free;
   end;
   inherited;
 end;
@@ -316,35 +366,90 @@ begin
   end;
 end;
 
-function THttpServer.CreateDatabaseBackup(
-  const ADestinationDirectory: string;
-  const ARetentionCount: Integer
-): string;
-var
-  RetentionCount: Integer;
-begin
-  RetentionCount := ARetentionCount;
-  if RetentionCount <= 0 then
-    RetentionCount := TAppPaths.BackupRetentionCount;
-
-  TMonitor.Enter(FDatabaseLock);
-  try
-    Result := FDatabase.CreateBackup(ADestinationDirectory, RetentionCount);
-    TAppPaths.SetLastSuccessfulBackup(Result);
-  finally
-    TMonitor.Exit(FDatabaseLock);
+function THttpServer.BackupFingerprint:string;
+var Text:string;
+  procedure AddFile(const Path:string);
+  begin
+    Text:=Text+Path+':';
+    if TFile.Exists(Path) then Text:=Text+TFile.GetSize(Path).ToString+':'+FormatDateTime('yyyymmddhhnnsszzz',TFile.GetLastWriteTimeUtc(Path));
+    Text:=Text+';';
   end;
+begin
+  Text:='full-backup-v1;';AddFile(TAppPaths.DatabaseFile);AddFile(TAppPaths.DatabaseFile+'-wal');
+  Result:=THashSHA2.GetHashString(Text+FStickyWindows.Store.BackupFingerprint);
 end;
-
-function THttpServer.RestoreDatabaseBackup(const ABackupFile: string): string;
+procedure THttpServer.CaptureBackup(const Directory:string;const Captured:TProc<string>);
 begin
   TMonitor.Enter(FDatabaseLock);
   try
-    Result := FDatabase.RestoreBackup(ABackupFile);
-    Inc(FFileLinkGeneration);Inc(FEditorGeneration);
-  finally
-    TMonitor.Exit(FDatabaseLock);
-  end;
+    FStickyWindows.FlushAllLayouts;
+    FStickyWindows.Store.ExportSnapshot(TPath.Combine(Directory,'StickyNotes'),procedure
+      begin
+        FDatabase.WriteBackupSnapshot(TPath.Combine(Directory,'database.sqlite'));
+        if Assigned(Captured) then Captured(BackupFingerprint);
+      end);
+  finally TMonitor.Exit(FDatabaseLock);end;
+end;
+function THttpServer.BackupDataChanged:Boolean;
+var V:TJSONValue;CacheFile:string;
+begin
+  Result:=True;CacheFile:=TPath.Combine(TAppPaths.DataDirectory,'last-full-backup.json');
+  TMonitor.Enter(FDatabaseLock);
+  try
+    if not TFile.Exists(CacheFile) then Exit;
+    V:=nil;
+    try
+      V:=TJSONObject.ParseJSONValue(TFile.ReadAllText(CacheFile,TEncoding.UTF8));
+      try
+        if not (V is TJSONObject) or (V.GetValue<string>('path','')<>TAppPaths.LastSuccessfulBackup) then Exit;
+        FStickyWindows.FlushAllLayouts;
+        Result:=V.GetValue<string>('fingerprint','')<>BackupFingerprint;
+      finally V.Free;end;
+    except Result:=True;end;
+  finally TMonitor.Exit(FDatabaseLock);end;
+end;
+function THttpServer.CreateDatabaseBackup(const ADestinationDirectory:string;const ARetentionCount:Integer):string;
+var Retention:Integer;Fingerprint,CacheFile,TempFile:string;State:TJSONObject;
+begin
+  if not TMonitor.TryEnter(FBackupLock) then raise Exception.Create(AgentText('Eine MailNotes-Sicherung oder Wiederherstellung läuft bereits.'));
+  try
+    Retention:=ARetentionCount;if Retention<=0 then Retention:=TAppPaths.BackupRetentionCount;
+    Result:=TFullBackup.CreateArchive(ADestinationDirectory,procedure(Directory:string)
+      begin
+        TMonitor.Enter(FDatabaseLock);
+        try
+          CaptureBackup(Directory,procedure(Value:string) begin Fingerprint:=Value;end);
+        finally TMonitor.Exit(FDatabaseLock);end;
+      end,Retention);
+    TAppPaths.SetLastSuccessfulBackup(Result);
+    // Record the captured state, not the state after a slow cloud upload.
+    CacheFile:=TPath.Combine(TAppPaths.DataDirectory,'last-full-backup.json');TempFile:=CacheFile+'.tmp';
+    State:=TJSONObject.Create.AddPair('path',Result).AddPair('fingerprint',Fingerprint);
+    try
+      try
+        TFile.WriteAllText(TempFile,State.ToJSON,TEncoding.UTF8);
+        if TFile.Exists(CacheFile) then TFile.Delete(CacheFile);TFile.Move(TempFile,CacheFile);
+      except { Missing cache only causes another backup, never lost data. }end;
+    finally State.Free;end;
+  finally TMonitor.Exit(FBackupLock);end;
+end;
+function THttpServer.RestoreDatabaseBackup(const ABackupFile:string):string;
+var Restored:Boolean;
+begin
+  if not TMonitor.TryEnter(FBackupLock) then raise Exception.Create(AgentText('Eine MailNotes-Sicherung oder Wiederherstellung läuft bereits.'));
+  try
+    TMonitor.Enter(FDatabaseLock);
+    try
+      if FEditorWindow.BlocksBackupRestore then raise Exception.Create(AgentText('Bitte schließen Sie vor der Wiederherstellung alle MailNotes-Editoren und Haftnotizen.')+sLineBreak+sLineBreak+FEditorWindow.Session.Snapshot.Subject);
+      FStickyWindows.BeginBackupRestore;Restored:=False;
+      try
+        Result:=TFullBackup.Restore(ABackupFile,TPath.Combine(TAppPaths.DataDirectory,'RestoreSafety'),FDatabase,FStickyWindows.Store,
+          procedure(Directory:string) begin CaptureBackup(Directory);end);
+        if FEditorWindow.Session.Snapshot.State='open' then FEditorWindow.Session.Close(FEditorWindow.Session.Snapshot.Token);
+        Inc(FFileLinkGeneration);Inc(FEditorGeneration);Restored:=True;
+      finally FStickyWindows.EndBackupRestore(Restored);end;
+    finally TMonitor.Exit(FDatabaseLock);end;
+  finally TMonitor.Exit(FBackupLock);end;
 end;
 
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
@@ -1141,7 +1246,8 @@ end;
 
 procedure THttpServer.DeleteStickyNote(const ID: string);
 begin
-  FStickyWindows.Remove(ID);
+  TMonitor.Enter(FDatabaseLock);
+  try FStickyWindows.Remove(ID);finally TMonitor.Exit(FDatabaseLock);end;
 end;
 
 procedure THttpServer.HandleSticky(ARequestInfo:TIdHTTPRequestInfo;AResponseInfo:TIdHTTPResponseInfo);
@@ -1154,6 +1260,8 @@ var Origin,Scheme,ID,Token,Path,Body,Color:string;Doc,Payload,Response:TJSONObje
     if S.State<>'open' then raise EStickyConflict.Create(RSHttpServerDasHaftnotizfensterIstGeschlossen);
   end;
 begin
+  TMonitor.Enter(FDatabaseLock);
+  try
   Origin:=ARequestInfo.RawHeaders.Values['Origin'];if TRuntimeConfig.UseHttps then Scheme:='https://' else Scheme:='http://';
   if ((Origin<>'') and not TRuntimeConfig.IsAllowedCorsOrigin(Origin) and not SameText(Origin,Scheme+'localhost:'+TRuntimeConfig.HttpPort.ToString) and not SameText(Origin,Scheme+'127.0.0.1:'+TRuntimeConfig.HttpPort.ToString)) or
      ((ARequestInfo.RawHeaders.Values['X-MailNotes-Sticky']<>'1') and not (SameText(ARequestInfo.Document,'/sticky/image') and SameText(ARequestInfo.Command,'GET') and (ARequestInfo.Params.Values['token']<>''))) then begin SendJson(AResponseInfo,'{"error":"sticky_request_not_allowed"}',403);Exit;end;
@@ -1195,6 +1303,42 @@ begin
       if ID='' then raise Exception.Create(RSHttpServerHaftnotizFehlt);
       if SameText(Path,'/sticky/close') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Hide(ID,Token);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       NeedSession;
+      if Path.StartsWith('/sticky/note-link/') then begin
+        if ID='manager' then raise EStickyConflict.Create(AgentText('Notizlinks stehen nur in Desktopnotizen zur Verfügung.'));
+        if SameText(Path,'/sticky/note-link/backlinks') and SameText(ARequestInfo.Command,'GET') then begin
+          var Revision:Int64;var Items:=TStickyLinks.Backlinks(FStickyWindows.Store,TStickyLinks.URL(ID),Revision);
+          Response:=TJSONObject.Create.AddPair('revision',TJSONNumber.Create(Revision)).AddPair('items',Items);
+          SendJson(AResponseInfo,Response.ToJSON);Exit;
+        end;
+        if SameText(Path,'/sticky/note-link/remember') and SameText(ARequestInfo.Command,'POST') then begin
+          Doc:=FStickyWindows.Store.Get(ID);FDatabase.SaveDesktopLinkBuffer(ID);
+          Response:=TJSONObject.Create.AddPair('ok',TJSONBool.Create(True)).AddPair('url',TStickyLinks.URL(ID)).AddPair('title',Doc.GetValue<string>('title'));
+          SendJson(AResponseInfo,Response.ToJSON);Exit;
+        end;
+        if SameText(Path,'/sticky/note-link/buffer') and SameText(ARequestInfo.Command,'GET') then begin
+          var Target:=FDatabase.LoadDesktopLinkBuffer;
+          if Target<>'' then begin
+            Response:=TStickyLinks.Resolve(FStickyWindows.Store,TStickyLinks.URL(Target));
+            if not Response.GetValue<Boolean>('found') then raise EStickyConflict.Create(AgentText('Die verknüpfte Desktopnotiz existiert nicht mehr.'));
+          end else begin
+            var Buffer:=FDatabase.LoadLinkBuffer;
+            try
+              Response:=TJSONObject.Create.AddPair('found',TJSONBool.Create(Buffer<>nil));
+              if Buffer<>nil then Response.AddPair('type','mail').AddPair('url','mailnotes:'+TNetEncoding.URL.Encode(Buffer.MailNotesID)).AddPair('title',Buffer.Subject);
+            finally Buffer.Free;end;
+          end;
+          SendJson(AResponseInfo,Response.ToJSON);Exit;
+        end;
+        if (SameText(Path,'/sticky/note-link/resolve') or SameText(Path,'/sticky/note-link/open')) and SameText(ARequestInfo.Command,'POST') then begin
+          Response:=TStickyLinks.Resolve(FStickyWindows.Store,P('url'));
+          if SameText(Path,'/sticky/note-link/open') then begin
+            if not Response.GetValue<Boolean>('found') then raise EStickyConflict.Create(AgentText('Die verknüpfte Desktopnotiz existiert nicht mehr.'));
+            FStickyWindows.Open(Response.GetValue<string>('id'));
+          end;
+          SendJson(AResponseInfo,Response.ToJSON);Exit;
+        end;
+        SendJson(AResponseInfo,'{"error":"method_not_allowed"}',405);Exit;
+      end;
       if SameText(Path, '/sticky/title') and SameText(ARequestInfo.Command, 'POST') then begin
         if ID = 'manager' then raise EStickyConflict.Create(RSHttpServerUngultigeHaftnotiz);
         var Title := FStickyWindows.Store.Rename(ID, P('title'));
@@ -1291,6 +1435,8 @@ begin
           .AddPair('modifiedAt',Doc.GetValue<string>('modifiedUtc',''))
           .AddPair('identity',TJSONObject.Create.AddPair('mailNotesId',ID).AddPair('messageId','sticky:'+ID).AddPair('itemId','').AddPair('conversationId','')
             .AddPair('subject',Doc.GetValue<string>('title')).AddPair('senderName','').AddPair('senderAddress','').AddPair('mailDate',Doc.GetValue<string>('createdUtc')).AddPair('mailboxAddress',Doc.GetValue<string>('sourceMailbox')));
+        Response.AddPair('supportsNoteBacklinks', TJSONBool.Create(True)).AddPair('backlinksRevision',TJSONNumber.Create(FStickyWindows.Store.BacklinksRevision));
+        Response.AddPair('supportsNoteLinks', TJSONBool.Create(True));
         Response.AddPair('supportsTitleEditing', TJSONBool.Create(True));
         Response.AddPair('supportsFileLinkPicker', TJSONBool.Create(True));
         SendJson(AResponseInfo,Response.ToJSON);Exit;
@@ -1338,6 +1484,7 @@ begin
       on E:Exception do SendJson(AResponseInfo,'{"error":"sticky_error","message":"'+JsonEscape(E.Message)+'"}',400);
     end;
   finally Doc.Free;Payload.Free;Response.Free;end;
+  finally TMonitor.Exit(FDatabaseLock);end;
 end;
 
 procedure THttpServer.HandleNoteLock(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);

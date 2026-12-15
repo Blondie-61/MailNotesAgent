@@ -5,7 +5,7 @@ type
   EStickyConflict=class(Exception);
   TStickyNotes=class
   private
-    FRoot:string;FLock:TObject;
+    FRoot:string;FLock:TObject;FBacklinksRevision:Int64;
     function Folder(const ID:string):string;
     procedure WriteDocument(const ID:string;Doc:TJSONObject);
     function ReadDocument(const ID:string):TJSONObject;
@@ -35,10 +35,16 @@ type
     function AddFileLinks(const ID: string; const Paths: TArray<string>; const Platform: string): Integer;
     procedure DeleteFileLink(const ID,LinkID:string);
     procedure Delete(const ID:string);
+    procedure ExportSnapshot(const Directory:string;const BeforeCopy:TProc=nil);
+    class procedure ValidateSnapshot(const Directory:string);static;
+    procedure ReplaceSnapshot(const Directory:string;const ApplyDatabase:TProc);
+    function BackupFingerprint:string;
+    function BacklinksRevision:Int64;
+    function LinkSources(out Revision:Int64):TJSONArray;
     property Root:string read FRoot;
   end;
 implementation
-uses uAgentText, uDiagnostics,System.StrUtils,System.IOUtils,System.DateUtils,System.RegularExpressions,System.NetEncoding,
+uses uAgentText, uDiagnostics,System.StrUtils,System.IOUtils,System.DateUtils,System.RegularExpressions,System.NetEncoding,System.Hash,
 {$IFDEF MSWINDOWS}Winapi.Windows{$ELSE}Posix.Stdio{$ENDIF};
 function NewID:string;
 begin Result:=LowerCase(TGUID.NewGuid.ToString).Replace('{','').Replace('}','');end;
@@ -178,7 +184,7 @@ begin
         .AddPair('revision',TJSONNumber.Create(1)).AddPair('createdUtc',Stamp).AddPair('modifiedUtc',Stamp).AddPair('x',TJSONNumber.Create(80)).AddPair('y',TJSONNumber.Create(80))
         .AddPair('width',TJSONNumber.Create(420)).AddPair('height',TJSONNumber.Create(480)).AddPair('images',A).AddPair('fileLinks',FileLinksJson(FileLinks));
       for var Item in Images do PutImage(Result,A,Item);
-      PruneImages(Result,Doc,Note.Content);WriteDocument(Result,Doc);
+      PruneImages(Result,Doc,Note.Content);WriteDocument(Result,Doc);Inc(FBacklinksRevision);
     except TDirectory.Delete(Folder(Result),True);Doc.Free;raise;end;
     Doc.Free;
   finally TMonitor.Exit(FLock);end;
@@ -210,7 +216,7 @@ begin
       if Doc.GetValue<string>('title') = Result then Exit;
       SetValue(Doc, 'title', TJSONString.Create(Result));
       SetValue(Doc, 'modifiedUtc', TJSONString.Create(Stamp));
-      WriteDocument(ID, Doc);
+      WriteDocument(ID, Doc);Inc(FBacklinksRevision);
     finally
       Doc.Free;
     end;
@@ -241,7 +247,7 @@ begin
   finally TMonitor.Exit(FLock);end;
 end;
 function TStickyNotes.Save(const ID:string;Payload:TJSONObject):TJSONObject;
-var Doc:TJSONObject;Images,Uploads:TJSONArray;Item:TNoteImage;Revision:Int64;Content,Base64:string;
+var Doc:TJSONObject;Images,Uploads:TJSONArray;Item:TNoteImage;Revision:Int64;Content,Base64:string;LinksChanged:Boolean;
 begin
   TMonitor.Enter(FLock);
   try
@@ -255,8 +261,9 @@ begin
         if Length(Base64)>7*1024*1024 then raise ENoteImageTooLarge.Create(RSStickyNotesBildIstZuGross);
         Item.Data:=TNetEncoding.Base64.DecodeStringToBytes(Base64);PutImage(ID,Images,Item);
       end;
+      LinksChanged:=Doc.GetValue<string>('links','')<>Payload.GetValue<string>('links','');
       PruneImages(ID,Doc,Content);SetValue(Doc,'content',TJSONString.Create(Content));SetValue(Doc,'links',TJSONString.Create(Payload.GetValue<string>('links','')));
-      SetValue(Doc,'revision',TJSONNumber.Create(Revision+1));SetValue(Doc,'modifiedUtc',TJSONString.Create(Stamp));WriteDocument(ID,Doc);
+      SetValue(Doc,'revision',TJSONNumber.Create(Revision+1));SetValue(Doc,'modifiedUtc',TJSONString.Create(Stamp));WriteDocument(ID,Doc);if LinksChanged then Inc(FBacklinksRevision);
       Result:=TJSONObject.Create.AddPair('saved',TJSONBool.Create(True)).AddPair('revision',TJSONNumber.Create(Revision+1)).AddPair('mailNotesId',ID)
         .AddPair('isLocked',TJSONBool.Create(False)).AddPair('modifiedAt',Doc.GetValue<string>('modifiedUtc'));
       // Delete only unreferenced blobs after the new document is durable.
@@ -375,7 +382,135 @@ end;
 procedure TStickyNotes.Delete(const ID:string);
 var Trash:string;
 begin TMonitor.Enter(FLock);try
-  Trash:=TPath.Combine(FRoot,'.deleted-'+NewID);TDirectory.Move(Folder(ID),Trash);
+  Trash:=TPath.Combine(FRoot,'.deleted-'+NewID);TDirectory.Move(Folder(ID),Trash);Inc(FBacklinksRevision);
   try TDirectory.Delete(Trash,True);except { The committed deletion remains hidden even if cleanup is delayed. }end;
 finally TMonitor.Exit(FLock);end;end;
+
+class procedure TStickyNotes.ValidateSnapshot(const Directory:string);
+var Doc:TJSONObject;Value:TJSONValue;Images:TJSONArray;Blobs,ImageIDs:TDictionary<string,Boolean>;ID,Blob,ImageID,Content,Relative:string;
+begin
+  if not TDirectory.Exists(Directory) then raise Exception.Create(AgentText('Die MailNotes-Sicherung ist unvollständig oder beschädigt.'));
+  for var FileName in TDirectory.GetFiles(Directory,'*',TSearchOption.soAllDirectories) do begin
+    Relative:=FileName.Substring(Length(IncludeTrailingPathDelimiter(Directory))).Replace(PathDelim,'/');
+    if not TRegEx.IsMatch(Relative,'\A[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}/(?:note\.json|images/[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})\z') then
+      raise Exception.Create(AgentText('Die MailNotes-Sicherung ist unvollständig oder beschädigt.'));
+  end;
+  for var FolderName in TDirectory.GetDirectories(Directory) do begin
+    ID:=ExtractFileName(FolderName);if not ValidID(ID) then raise Exception.Create(AgentText('Die MailNotes-Sicherung ist unvollständig oder beschädigt.'));
+    Value:=TJSONObject.ParseJSONValue(TFile.ReadAllText(TPath.Combine(FolderName,'note.json'),TEncoding.UTF8));
+    if not (Value is TJSONObject) then begin Value.Free;raise Exception.Create(AgentText('Die MailNotes-Sicherung ist unvollständig oder beschädigt.'));end;
+    Doc:=TJSONObject(Value);Blobs:=TDictionary<string,Boolean>.Create;ImageIDs:=TDictionary<string,Boolean>.Create;
+    try
+      if not SameText(Doc.GetValue<string>('id',''),ID) or (Doc.GetValue('content')=nil) or (Doc.GetValue('title')=nil) then
+        raise Exception.Create(AgentText('Die MailNotes-Sicherung ist unvollständig oder beschädigt.'));
+      Images:=Doc.GetValue<TJSONArray>('images',nil);Content:=Doc.GetValue<string>('content');
+      if Images<>nil then for var Image in Images do begin
+        ImageID:=LowerCase(Image.GetValue<string>('imageId',''));Blob:=Image.GetValue<string>('blob','');
+        if not ValidID(ImageID) or not ValidID(Blob) or ImageIDs.ContainsKey(ImageID) or
+          not TFile.Exists(TPath.Combine(TPath.Combine(FolderName,'images'),Blob)) then
+          raise Exception.Create(AgentText('Die MailNotes-Sicherung ist unvollständig oder beschädigt.'));
+        ImageIDs.Add(ImageID,True);Blobs.AddOrSetValue(Blob,True);
+      end;
+      for var Match in TRegEx.Matches(Content,'mailnotes-image:([a-fA-F0-9-]{36})') do
+        if not ImageIDs.ContainsKey(LowerCase(Match.Groups[1].Value)) then raise Exception.Create(AgentText('Die MailNotes-Sicherung ist unvollständig oder beschädigt.'));
+    finally ImageIDs.Free;Blobs.Free;Doc.Free;end;
+  end;
+end;
+procedure TStickyNotes.ExportSnapshot(const Directory:string;const BeforeCopy:TProc);
+var Doc:TJSONObject;Images:TJSONArray;Destination,Blob:string;
+begin
+  TMonitor.Enter(FLock);
+  try
+    TDirectory.CreateDirectory(Directory);
+    if Assigned(BeforeCopy) then BeforeCopy;
+    for var Path in TDirectory.GetDirectories(FRoot) do begin
+      var ID:=ExtractFileName(Path);if not ValidID(ID) then Continue;
+      Doc:=ReadDocument(ID);
+      try
+        Destination:=TPath.Combine(Directory,ID);TDirectory.CreateDirectory(Destination);
+        TFile.Copy(TPath.Combine(Path,'note.json'),TPath.Combine(Destination,'note.json'),False);
+        Images:=Doc.GetValue<TJSONArray>('images',nil);
+        if Images<>nil then for var Image in Images do begin
+          Blob:=Image.GetValue<string>('blob','');if not ValidID(Blob) then raise Exception.Create(RSStickyNotesUngueltigeBilddatei);
+          TDirectory.CreateDirectory(TPath.Combine(Destination,'images'));
+          var Output:=TPath.Combine(TPath.Combine(Destination,'images'),Blob);
+          if not TFile.Exists(Output) then TFile.Copy(TPath.Combine(TPath.Combine(Path,'images'),Blob),Output,False);
+        end;
+      finally Doc.Free;end;
+    end;
+    ValidateSnapshot(Directory);
+  finally TMonitor.Exit(FLock);end;
+end;
+function TStickyNotes.BacklinksRevision:Int64;
+begin TMonitor.Enter(FLock);try Result:=FBacklinksRevision;finally TMonitor.Exit(FLock);end;end;
+function TStickyNotes.LinkSources(out Revision:Int64):TJSONArray;
+var D:TJSONObject;ID:string;
+begin
+  Result:=TJSONArray.Create;TMonitor.Enter(FLock);
+  try
+    for var Path in TDirectory.GetDirectories(FRoot) do begin
+      ID:=ExtractFileName(Path);if not ValidID(ID) then Continue;D:=nil;
+      try
+        try D:=ReadDocument(ID);
+          Result.AddElement(TJSONObject.Create.AddPair('id',ID).AddPair('title',D.GetValue<string>('title',''))
+            .AddPair('links',D.GetValue<string>('links','')));
+        except { A damaged unrelated note must not suppress all other backlinks. }end;
+      finally D.Free;end;
+    end;
+    Revision:=FBacklinksRevision;
+  finally TMonitor.Exit(FLock);end;
+end;
+
+function TStickyNotes.BackupFingerprint:string;
+var Paths:TArray<string>;Text:TStringBuilder;Doc:TJSONObject;Images:TJSONArray;Blob:string;
+begin
+  TMonitor.Enter(FLock);Text:=TStringBuilder.Create;
+  try
+    Paths:=TDirectory.GetDirectories(FRoot);TArray.Sort<string>(Paths);
+    for var Path in Paths do begin
+      var ID:=ExtractFileName(Path);if not ValidID(ID) then Continue;
+      Text.Append(ID).Append(':').Append(THashSHA2.GetHashStringFromFile(TPath.Combine(Path,'note.json'))).Append(';');
+      Doc:=ReadDocument(ID);
+      try
+        Images:=Doc.GetValue<TJSONArray>('images',nil);
+        if Images<>nil then for var Image in Images do begin
+          Blob:=Image.GetValue<string>('blob','');if not ValidID(Blob) then raise Exception.Create(RSStickyNotesUngueltigeBilddatei);
+          // Image blobs are immutable; edits always receive a new blob GUID.
+          Text.Append(Blob).Append(':').Append(TFile.GetSize(TPath.Combine(TPath.Combine(Path,'images'),Blob))).Append(';');
+        end;
+      finally Doc.Free;end;
+    end;
+    Result:=THashSHA2.GetHashString(Text.ToString);
+  finally Text.Free;TMonitor.Exit(FLock);end;
+end;
+procedure TStickyNotes.ReplaceSnapshot(const Directory:string;const ApplyDatabase:TProc);
+var Stage,Original:string;Moved,Swapped:Boolean;
+begin
+  ValidateSnapshot(Directory);
+  Stage:=FRoot+'.restore-staging-'+NewID;Original:=FRoot+'.restore-original-'+NewID;
+  try
+    TDirectory.Copy(Directory,Stage);ValidateSnapshot(Stage);
+  except
+    try if TDirectory.Exists(Stage) then TDirectory.Delete(Stage,True);except end;
+    raise;
+  end;
+  Moved:=False;Swapped:=False;
+  TMonitor.Enter(FLock);
+  try
+    try
+      TDirectory.Move(FRoot,Original);Moved:=True;
+      TDirectory.Move(Stage,FRoot);Swapped:=True;
+      ApplyDatabase;Inc(FBacklinksRevision);
+    except
+      if Swapped then TDirectory.Move(FRoot,Stage);
+      if Moved then TDirectory.Move(Original,FRoot);
+      raise;
+    end;
+    try TDirectory.Delete(Original,True);except end;
+  finally
+    TMonitor.Exit(FLock);
+    try if TDirectory.Exists(Stage) then TDirectory.Delete(Stage,True);except end;
+  end;
+end;
+
 end.

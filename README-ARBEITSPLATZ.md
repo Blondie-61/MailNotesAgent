@@ -1,4 +1,4 @@
-# MailNotes: vollständiger Arbeitsstand
+﻿# MailNotes: vollständiger Arbeitsstand
 
 Die beiden Arbeitsprojekte werden jeweils vollständig übertragen, einschließlich `.git` und noch nicht eingecheckter Dateien:
 
@@ -45,3 +45,5 @@ Die Entwicklungsdaten sind von persönlichen Laufzeitdaten getrennt: Notizen/INI
 ## Aufräumen am 14.12.2026
 
 Ausgemusterte Arbeitskopien und Testausgaben liegen vorübergehend unter `Documents/Codex/MailNotes-Temp-2026-12-14` beziehungsweise `C:\Delphi-Projekte\Blondie\MailNotesAgent-Temp-2026-12-14`. Das Verschiebeprotokoll erlaubt die Rücknahme. Bis zum Abschluss der praktischen Tests bleibt dieses Material erhalten.
+
+Vollständige Sicherungen und Wiederherstellung: [Dokumentation](Documentation/Vollstaendige-Sicherungen.md).

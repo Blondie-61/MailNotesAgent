@@ -52,5 +52,20 @@
   "MailNotesAgent konnte nicht neu gestartet werden.": "MailNotesAgent could not be restarted.",
   "MailNotes Warnung: Add-in-Bereitstellung fehlgeschlagen: ": "MailNotes warning: Add-in deployment failed: ",
   "MailNotes Agent konnte nicht gestartet werden.": "MailNotes Agent could not be started.",
-  " eingerichtet.": "."
+  " eingerichtet.": ".",
+  "Die MailNotes-Sicherung ist unvollständig oder beschädigt.": "The MailNotes backup is incomplete or damaged.",
+  "Bitte schließen Sie vor der Wiederherstellung alle MailNotes-Editoren und Haftnotizen.": "Please close all MailNotes editors and sticky notes before restoring.",
+  "Eine MailNotes-Sicherung oder Wiederherstellung läuft bereits.": "A MailNotes backup or restore is already running.",
+  "MailNotes-Sicherungen (*.zip;*.sqlite)": "MailNotes backups (*.zip;*.sqlite)",
+  "MailNotes sichern ": "Back up MailNotes ",
+  "Ungültiger Notiz-Link.": "Invalid note link.",
+  "Die verknüpfte Desktopnotiz existiert nicht mehr.": "The linked desktop note no longer exists.",
+  "Notizlinks stehen nur in Desktopnotizen zur Verfügung.": "Note links are only available in desktop notes.",
+  "Notiz anzeigen": "Show note",
+  "Notiz schließen": "Close note",
+  "Optionen": "Options",
+  "Diese Notiz ist nicht mehr vorhanden.": "This note is no longer available.",
+  "Erinnerung öffnen": "Open reminder",
+  "Notiz konnte nicht geöffnet werden.": "The note could not be opened.",
+  "Ungültiger Benachrichtigungsaufruf.": "Invalid notification request."
 }

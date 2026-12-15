@@ -38,6 +38,8 @@ uses
   uGithubRelease in 'uGithubRelease.pas',
   uUpdater in 'uUpdater.pas',
   uDatabase in 'uDatabase.pas',
+  uStickyLinks in 'uStickyLinks.pas',
+  uFullBackup in 'uFullBackup.pas',
   uGraphAccounts in 'uGraphAccounts.pas',
   uGraphAuth in 'uGraphAuth.pas',
   uGraphClient in 'uGraphClient.pas',
@@ -49,6 +51,7 @@ uses
   uHttpServer in 'uHttpServer.pas',
   uBackupScheduler in 'uBackupScheduler.pas',
   uReminderScheduler in 'uReminderScheduler.pas',
+  uReminderProtocol in 'uReminderProtocol.pas',
   uSingleInstance in 'uSingleInstance.pas',
   uTrayIconResources in 'uTrayIconResources.pas',
   uStatusLogo in 'uStatusLogo.pas',
@@ -61,6 +64,7 @@ var
   TrayIcon: TTrayIcon;
   SingleInstance: TSingleInstanceGuard;
   RestartRequested: Boolean;
+  NotificationRequested: Boolean;
 
 procedure ShowAlreadyRunning;
 begin
@@ -135,7 +139,8 @@ begin
   try
     try
 {$IF Defined(MSWINDOWS)}
-      if FindCmdLineSwitch('shutdown', True) then
+      NotificationRequested:=TReminderProtocol.AcceptCommandLine;
+      if not NotificationRequested and FindCmdLineSwitch('shutdown', True) then
       begin
         TTrayIcon.RequestRunningInstanceShutdown;
         Exit;
@@ -146,6 +151,7 @@ begin
 
       if not SingleInstance.Acquired then
       begin
+{$IFDEF MSWINDOWS}if not NotificationRequested then{$ENDIF}
         ShowAlreadyRunning;
         Exit;
       end;

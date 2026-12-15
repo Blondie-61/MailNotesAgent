@@ -2,6 +2,10 @@
   "version": 1,
   "files": [
     {
+      "path": "a1e3112d1f79748317fa.css",
+      "sha256": "c961a2dc818ea15671fb79ca45572c3f4ef08b767505c32360b685a4fff7ffc8"
+    },
+    {
       "path": "assets/icon-128.png",
       "sha256": "f6136a5db3669efdef1a8f5044fd4b68be7f5b47b48df388b453b3d650c91feb"
     },
@@ -47,15 +51,11 @@
     },
     {
       "path": "editor.html",
-      "sha256": "77114d699eed534d4e4b4f8b42e2f9f3e797b2097980769f7eece9cadf533c47"
-    },
-    {
-      "path": "ef1e74ae81bf9b999ed6.css",
-      "sha256": "7ae8aca74cb167a67d1bb51c9d0fa5a9f8d55fecc7eedf71287896c7c67eea1b"
+      "sha256": "7aa8109acaca1f3a9ed5bc037b4fd68a29d42db83cdb71da21b6a6c0393f4bf1"
     },
     {
       "path": "manifest.xml",
-      "sha256": "9755a7c04b58383dada8f8566a6c467fd639f96d0c5bb29af43044b0f7463bca"
+      "sha256": "c53921b59dc0bac811560dd8184509ce2924114ba56ff868c1ee5888c3f485f6"
     },
     {
       "path": "polyfill.js",
@@ -67,16 +67,16 @@
     },
     {
       "path": "sticky-manager.js",
-      "sha256": "735c04fa3703ebcf7ae600e4a6c3edab9a61f1ee56e8e4cac99b06f5e5f8f5f2"
+      "sha256": "bc301b152deeb3d8af65c2ff3db5e6541c7ad595e16d9620ebbaadcec73aefbf"
     },
     {
       "path": "taskpane.html",
-      "sha256": "b9436537de09630f58ecfa01a09bab7d7474ab230d4f34799ff40c61ac1c9b34"
+      "sha256": "dff508271797b4146dd88885f8b07748c5466f715c0aae77923c518db03dfd1e"
     },
     {
       "path": "taskpane.js",
-      "sha256": "9aafd1c6befbe042d3db91881fbdc6a300d64cdf8124ace699350765561c0326"
+      "sha256": "ba9a85831e666ff8494e32ba798b3f014ee0d93a6187e98a7878fa34cc34eb6f"
     }
   ],
-  "buildId": "e76d2411cfa71a3fc00a40f11f0f01e2d1aef8768769b2b04741a4da458d1287"
+  "buildId": "0efcdb234d78e1980de743b37efa66fc2a57fac38ba83db6eba04ef86020a477"
 }

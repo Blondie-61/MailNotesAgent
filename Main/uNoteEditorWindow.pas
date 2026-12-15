@@ -96,6 +96,8 @@ type
   TAddStickyFileLinks = reference to function(const Paths: TArray<string>): Integer;
   TNoteEditorWindow=class
   private
+    FMoveToCurrentSpace:Boolean;
+{$IFDEF MACOS}FSpaceCollectionBehavior:NSWindowCollectionBehavior;{$ENDIF}
     FSession:TNoteEditorSession;
     FOpacity:Integer;FGhost:Boolean;
     FAddFileLinks: TAddStickyFileLinks;
@@ -132,6 +134,8 @@ type
     procedure Show(Activate:Boolean=True);
     procedure DrawAttention;
     procedure Close;
+    function BlocksBackupRestore:Boolean;
+    function VisibleOnCurrentDesktop:Boolean;
     procedure CapturePreview(const FileName:string);
     {$IF Defined(MAILNOTES_STICKY_TEST)}function TestAppearance(Opacity:Integer;Ghost:Boolean):Boolean;function TestImageFile(const Path:string):Boolean;function TestClipboardImage(const Data:TBytes):Boolean;function TestVisible:Boolean;function TestForeground:Boolean;function TestContextSpaces:Boolean;function TestWindowFrame:Boolean;{$ENDIF}
     function CanAcceptFiles(const Paths:TArray<string>):Boolean;
@@ -214,6 +218,7 @@ begin
 {$IFDEF MACOS}
   // Explicit utility-window invocation follows the user, without joining all Spaces.
   if FMac<>nil then begin
+    if not FMoveToCurrentSpace then FSpaceCollectionBehavior:=FMac.FWindow.collectionBehavior;FMoveToCurrentSpace:=True;
     FMac.FWindow.orderOut(nil);
     FMac.FWindow.setCollectionBehavior((FMac.FOriginalCollectionBehavior and not (1 shl 0)) or (1 shl 1));
   end;
@@ -311,6 +316,35 @@ procedure TNoteEditorWindow.Close;
 begin
 {$IF Defined(MAILNOTES_HTTP_TEST) and not Defined(MAILNOTES_EDITOR_UI_TEST)}Exit;{$ENDIF}
 {$IF Defined(MSWINDOWS)}PostMessage(FHandle,CLOSE_EDITOR,0,0);{$ELSEIF Defined(MACOS)}FMac.QueueClose;{$ENDIF}
+end;
+function TNoteEditorWindow.VisibleOnCurrentDesktop:Boolean;
+begin
+{$IF Defined(MAILNOTES_HTTP_TEST) and not Defined(MAILNOTES_EDITOR_UI_TEST)}
+  Result:=FContextVisible and (FSession.Snapshot.State='open');
+{$ELSEIF Defined(MSWINDOWS)}
+  Result:=FContextVisible and (FForm<>nil) and IsWindowVisible(FForm.Handle) and not IsIconic(FForm.Handle);
+{$ELSEIF Defined(MACOS)}
+  Result:=FContextVisible and (FMac<>nil) and FMac.FWindow.isVisible and FMac.FWindow.isOnActiveSpace;
+{$ELSE}
+  Result:=False;
+{$ENDIF}
+end;
+function TNoteEditorWindow.BlocksBackupRestore:Boolean;
+var S:TEditorSnapshot;
+begin
+  S:=FSession.Snapshot;
+  Result:=False;
+  if (S.State<>'open') or not FContextVisible then Exit;
+  // A queued new window can still contain an editing session. Once ready,
+  // use the actual native visibility rather than the retained session state.
+  if not S.Ready then Exit(True);
+{$IF Defined(MAILNOTES_HTTP_TEST) and not Defined(MAILNOTES_EDITOR_UI_TEST)}
+  Result:=True;
+{$ELSEIF Defined(MSWINDOWS)}
+  Result:=(FForm<>nil) and IsWindowVisible(FForm.Handle);
+{$ELSEIF Defined(MACOS)}
+  Result:=(FMac<>nil) and FMac.FWindow.isVisible;
+{$ENDIF}
 end;
 procedure TNoteEditorWindow.CapturePreview(const FileName:string);
 begin
@@ -799,6 +833,9 @@ begin
   end;
   if FOwner.FDesktopNote then FOwner.SetDesktopAppearance(FOwner.FOpacity,FOwner.FGhost);
   FShown:=True;windowDidResize(nil);if not FOwner.FContextVisible then FWindow.orderOut(nil) else if FOwner.FWantsFocus then begin FWindow.makeKeyAndOrderFront(nil);TNSApplication.Wrap(TNSApplication.OCClass.sharedApplication).activateIgnoringOtherApps(True);end else if FOwner.FContextAttached then FWindow.orderFrontRegardless else FWindow.orderFront(nil);
+  if FOwner.FMoveToCurrentSpace then begin
+    FWindow.setCollectionBehavior(FOwner.FSpaceCollectionBehavior);FOwner.FMoveToCurrentSpace:=False;
+  end;
 end;
 procedure TMacNoteEditor.closeEditor;
 begin FWindow.orderOut(nil);FWeb.loadHTMLString(StrToNSStr(''),nil);end;

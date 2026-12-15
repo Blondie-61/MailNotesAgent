@@ -93,7 +93,7 @@ begin
     ]
   );
 {$ELSE}
-  Result := '1.6.0.2';
+  Result := '1.6.3.0';
 {$ENDIF}
 end;
 

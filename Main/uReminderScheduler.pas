@@ -3,18 +3,18 @@
 interface
 
 uses
-  System.Classes, System.SysUtils, System.SyncObjs, uHttpServer;
+  uReminderTargets, System.Classes, System.SysUtils, System.SyncObjs, uHttpServer;
 
 type
   TReminderScheduler = class(TThread)
   private
     FServer: THttpServer;
-    FNotify: TProc<Integer>;
+    FNotify: TReminderTargetNotifier;
     FStopEvent: TEvent;
   protected
     procedure Execute; override;
   public
-    constructor Create(AServer: THttpServer; const ANotify: TProc<Integer>);
+    constructor Create(AServer: THttpServer; const ANotify: TReminderTargetNotifier);
     destructor Destroy; override;
     procedure Stop;
   end;
@@ -23,7 +23,7 @@ implementation
 
 uses uDiagnostics;
 
-constructor TReminderScheduler.Create(AServer: THttpServer; const ANotify: TProc<Integer>);
+constructor TReminderScheduler.Create(AServer: THttpServer; const ANotify: TReminderTargetNotifier);
 begin
   inherited Create(True);
   FreeOnTerminate := False;
@@ -52,7 +52,7 @@ begin
   while not Terminated do
   begin
     try
-      FServer.NotifyDueReminders(FNotify);
+      FServer.NotifyDueReminderTargets(FNotify);
     except
       on E: Exception do TMNDiagnostics.Error('Reminder', E.Message);
     end;

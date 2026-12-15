@@ -52,5 +52,20 @@
   "MailNotesAgent konnte nicht neu gestartet werden.": "MailNotesAgent kon niet opnieuw worden gestart.",
   "MailNotes Warnung: Add-in-Bereitstellung fehlgeschlagen: ": "MailNotes-waarschuwing: Add-in-implementatie mislukt: ",
   "MailNotes Agent konnte nicht gestartet werden.": "MailNotes Agent kon niet worden gestart.",
-  " eingerichtet.": "."
+  " eingerichtet.": ".",
+  "Die MailNotes-Sicherung ist unvollständig oder beschädigt.": "De MailNotes-back-up is onvolledig of beschadigd.",
+  "Bitte schließen Sie vor der Wiederherstellung alle MailNotes-Editoren und Haftnotizen.": "Sluit alle MailNotes-editors en plaknotities voordat u herstelt.",
+  "Eine MailNotes-Sicherung oder Wiederherstellung läuft bereits.": "Er wordt al een MailNotes-back-up gemaakt of hersteld.",
+  "MailNotes-Sicherungen (*.zip;*.sqlite)": "MailNotes-back-ups (*.zip;*.sqlite)",
+  "MailNotes sichern ": "MailNotes back-up maken ",
+  "Ungültiger Notiz-Link.": "Ongeldige notitielink.",
+  "Die verknüpfte Desktopnotiz existiert nicht mehr.": "De gekoppelde bureaubladnotitie bestaat niet meer.",
+  "Notizlinks stehen nur in Desktopnotizen zur Verfügung.": "Notitielinks zijn alleen beschikbaar in bureaubladnotities.",
+  "Notiz anzeigen": "Notitie tonen",
+  "Notiz schließen": "Notitie sluiten",
+  "Optionen": "Opties",
+  "Diese Notiz ist nicht mehr vorhanden.": "Deze notitie is niet meer beschikbaar.",
+  "Erinnerung öffnen": "Herinnering openen",
+  "Notiz konnte nicht geöffnet werden.": "De notitie kon niet worden geopend.",
+  "Ungültiger Benachrichtigungsaufruf.": "Ongeldige meldingsaanvraag."
 }

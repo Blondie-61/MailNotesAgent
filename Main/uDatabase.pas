@@ -2,7 +2,7 @@
 
 interface
 
-uses
+uses uReminderTargets,
   System.SysUtils,
   System.StrUtils,
   System.Classes,
@@ -88,6 +88,8 @@ type
     procedure RestoreNoteVersion(const MailID, VersionID: string; const ExpectedRevision: Int64);
     procedure Close;
     function ChangeDatabasePath(const APath: string; out AMode: string): string;
+    procedure WriteBackupSnapshot(const FileName:string);
+    procedure VerifyBackupFile(const FileName:string);
     function CreateBackup(const ADestinationDirectory: string; const ARetentionCount: Integer = 3): string;
     function RestoreBackup(const ABackupFile: string): string;
 
@@ -109,6 +111,7 @@ type
     function CountReminders: Integer;
     function CountDueNotes: Integer;
     procedure NotifyDueReminders(const Notify: TProc<Integer>);
+    procedure NotifyDueReminderTargets(const Notify:TReminderTargetNotifier);
     procedure RefreshMailIdentity(Note: TNote);
 
     function FindByMessageID(const MessageID: string): TNote;
@@ -144,6 +147,8 @@ type
     ): Boolean;
 
     procedure SaveLinkBuffer(LinkBuffer: TLinkBuffer);
+    procedure SaveDesktopLinkBuffer(const ID:string);
+    function LoadDesktopLinkBuffer:string;
     function LoadLinkBuffer: TLinkBuffer;
     procedure ClearLinkBuffer;
 
@@ -412,6 +417,8 @@ begin
   StagedFile := LiveFile + '.restore-staging';
   if TFile.Exists(StagedFile) then
     raise Exception.Create('Eine alte Restore-Stagingdatei ist vorhanden: ' + StagedFile);
+  if TFile.Exists(LiveFile + '.restore-original') or TDirectory.Exists(LiveFile + '.restore-original') then
+    raise Exception.Create('Eine alte Restore-Originaldatei ist vorhanden: ' + LiveFile + '.restore-original');
   if TFile.Exists(RollbackFile) then
     raise Exception.Create('Rollback-Dateiname ist bereits vorhanden: ' + RollbackFile);
 
@@ -431,9 +438,9 @@ begin
   try
     Close; // SQLite muss WAL/SHM vollständig freigeben.
     // Original bis zur erfolgreichen Wiedereröffnung unangetastet aufbewahren.
-    TFile.Move(LiveFile, LiveFile + '.restore-original');
-    LiveMoved := True;
     try
+      TFile.Move(LiveFile, LiveFile + '.restore-original');
+      LiveMoved := True;
       TFile.Move(StagedFile, LiveFile);
       Open;
       VerifySQLiteDatabase(LiveFile);
@@ -442,10 +449,12 @@ begin
       on E: Exception do
       begin
         Close;
-        if TFile.Exists(LiveFile) then
-          TFile.Delete(LiveFile);
         if LiveMoved then
+        begin
+          if TFile.Exists(LiveFile) then
+            TFile.Delete(LiveFile);
           TFile.Move(LiveFile + '.restore-original', LiveFile);
+        end;
         try
           Open;
         except
@@ -561,6 +570,11 @@ begin
   end;
 end;
 
+
+procedure TDatabase.WriteBackupSnapshot(const FileName:string);
+begin CreateSQLiteSnapshot(FileName);VerifySQLiteDatabase(FileName);end;
+procedure TDatabase.VerifyBackupFile(const FileName:string);
+begin VerifySQLiteDatabase(FileName);end;
 
 function TDatabase.CreateBackup(
   const ADestinationDirectory: string;
@@ -965,31 +979,34 @@ begin
 end;
 
 procedure TDatabase.NotifyDueReminders(const Notify: TProc<Integer>);
-var
-  Count: Integer;
-  NowUTC: string;
 begin
-  FHistory.Maintain;
-  NowUTC := GetCurrentUTC;
+  NotifyDueReminderTargets(procedure(const Targets:TReminderTargets) begin Notify(Length(Targets));end);
+end;
+procedure TDatabase.NotifyDueReminderTargets(const Notify:TReminderTargetNotifier);
+var Q:TFDQuery;Targets:TReminderTargets;NowUTC:string;
+begin
+  FHistory.Maintain;NowUTC:=GetCurrentUTC;
   FConnection.StartTransaction;
   try
-    Count := FConnection.ExecSQLScalar(
-      'SELECT COUNT(*) FROM Note WHERE IsDeleted = 0 AND CompletedUTC = '''' ' +
-      'AND ReminderUTC <> '''' AND ReminderUTC <= :NowUTC AND ReminderNotifiedUTC <> ReminderUTC',
-      [NowUTC]);
-    if Count > 0 then
-    begin
-      Notify(Count);
-      FConnection.ExecSQL(
-        'UPDATE Note SET ReminderNotifiedUTC = ReminderUTC WHERE IsDeleted = 0 ' +
-        'AND CompletedUTC = '''' AND ReminderUTC <> '''' AND ReminderUTC <= :NowUTC ' +
-        'AND ReminderNotifiedUTC <> ReminderUTC', [NowUTC]);
+    Q:=TFDQuery.Create(nil);
+    try
+      Q.Connection:=FConnection;
+      Q.SQL.Text:='SELECT N.MailNotesID, M.Subject, N.ReminderUTC FROM Note N LEFT JOIN Mail M ON M.MailNotesID=N.MailNotesID WHERE N.IsDeleted = 0 AND N.CompletedUTC = '''' '+
+        'AND N.ReminderUTC <> '''' AND N.ReminderUTC <= :NowUTC AND N.ReminderNotifiedUTC <> N.ReminderUTC ORDER BY N.ReminderUTC, N.ID';
+      Q.ParamByName('NowUTC').AsString:=NowUTC;Q.Open;
+      while not Q.Eof do begin
+        Targets:=Targets+[TReminderTarget.Create('mail',Q.FieldByName('MailNotesID').AsString,
+          Q.FieldByName('Subject').AsString,Q.FieldByName('ReminderUTC').AsString)];Q.Next;
+      end;
+    finally Q.Free;end;
+    if Length(Targets)>0 then begin
+      Notify(Targets);
+      FConnection.ExecSQL('UPDATE Note SET ReminderNotifiedUTC = ReminderUTC WHERE IsDeleted = 0 '+
+        'AND CompletedUTC = '''' AND ReminderUTC <> '''' AND ReminderUTC <= :NowUTC '+
+        'AND ReminderNotifiedUTC <> ReminderUTC',[NowUTC]);
     end;
     FConnection.Commit;
-  except
-    FConnection.Rollback;
-    raise;
-  end;
+  except FConnection.Rollback;raise;end;
 end;
 
 procedure TDatabase.Close;
@@ -2473,6 +2490,26 @@ begin
   end;
 end;
 
+procedure TDatabase.SaveDesktopLinkBuffer(const ID:string);
+var Q:TFDQuery;
+begin
+  Q:=TFDQuery.Create(nil);
+  try
+    Q.Connection:=FConnection;
+    Q.SQL.Text:='INSERT INTO AppState (Key,Value,ModifiedUTC) VALUES (''ActiveDesktopLinkBuffer'',:ID,:Stamp) '+
+      'ON CONFLICT(Key) DO UPDATE SET Value=excluded.Value, ModifiedUTC=excluded.ModifiedUTC';
+    Q.ParamByName('ID').AsString:=ID;Q.ParamByName('Stamp').AsString:=GetCurrentUTC;Q.ExecSQL;
+  finally Q.Free;end;
+end;
+function TDatabase.LoadDesktopLinkBuffer:string;
+var Q:TFDQuery;
+begin
+  Q:=TFDQuery.Create(nil);
+  try Q.Connection:=FConnection;Q.SQL.Text:='SELECT Value FROM AppState WHERE Key=''ActiveDesktopLinkBuffer''';Q.Open;
+    if Q.Eof then Result:='' else Result:=Q.Fields[0].AsString;
+  finally Q.Free;end;
+end;
+
 procedure TDatabase.SaveLinkBuffer(LinkBuffer: TLinkBuffer);
 var
   Query: TFDQuery;
@@ -2506,6 +2543,7 @@ begin
       Query.Free;
     end;
 
+    FConnection.ExecSQL('UPDATE AppState SET Value=NULL WHERE Key=''ActiveDesktopLinkBuffer''');
     LinkBuffer.ModifiedAt := NowUTC;
     if LinkBuffer.CreatedAt = '' then
       LinkBuffer.CreatedAt := NowUTC;
@@ -2568,7 +2606,7 @@ begin
     Query.Connection := FConnection;
     Query.SQL.Text :=
       'UPDATE AppState SET Value = NULL, ModifiedUTC = :ModifiedUTC ' +
-      'WHERE Key = ''ActiveLinkBuffer''';
+      'WHERE Key IN (''ActiveLinkBuffer'',''ActiveDesktopLinkBuffer'')';
     Query.ParamByName('ModifiedUTC').AsString := GetCurrentUTC;
     Query.ExecSQL;
   finally

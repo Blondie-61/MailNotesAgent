@@ -2,7 +2,7 @@
 ; Erstellt mit Inno Setup 6
 
 #define MyAppName "MailNotes Agent"
-#define MyAppVersion "1.6.0.2"
+#define MyAppVersion "1.6.3.0"
 #define MySetupVersion "0.2"
 #define MyAppPublisher "MailNotes"
 #define MyAppExeName "MailNotesAgent.exe"
@@ -187,6 +187,9 @@ Name: "{group}\MailNotes Agent"; Filename: "{app}\{#MyAppExeName}"; IconFilename
 Name: "{autodesktop}\MailNotes Agent"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\MailNotes.ico"; Tasks: desktopicon
 
 [Registry]
+Root: HKCU; Subkey: "Software\Classes\mailnotes-agent"; ValueType: string; ValueData: "URL:MailNotes"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\mailnotes-agent"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\mailnotes-agent\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyAppExeName}"" --notification ""%1"""
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MailNotesAgent"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
 Root: HKLM; Subkey: "Software\MailNotes"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletekeyifempty
 Root: HKLM; Subkey: "Software\MailNotes"; ValueType: string; ValueName: "AgentVersion"; ValueData: "{#MyAppVersion}"; Flags: uninsdeletekeyifempty
@@ -194,6 +197,10 @@ Root: HKLM; Subkey: "Software\MailNotes"; ValueType: string; ValueName: "SetupVe
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:MN37}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: files; Name: "{userprograms}\MailNotes\MailNotes Agent.lnk"
+Type: dirifempty; Name: "{userprograms}\MailNotes"
 
 [Code]
 var

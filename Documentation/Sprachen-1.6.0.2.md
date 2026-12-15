@@ -1,4 +1,4 @@
-# Sprachen in MailNotes 1.6.0.2
+﻿# Sprachen in MailNotes 1.6.3.0
 
 Unter **i → Sprache** stehen **Systemsprache**, **Deutsch**, **English** und **Nederlands** zur Auswahl. Die gemeinsame Einstellung steht in `mailnotes.ini` unter `[General]` als `Language=auto`, `de`, `en` oder `nl`. Standard ist `auto`.
 
