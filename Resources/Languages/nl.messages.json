@@ -2,7 +2,7 @@
   "RSCancel": "Annuleren",
   "RSClose": "Sluiten",
   "RSDelete": "Verwijderen",
-  "RSDeleteMenu": "Verwijderen …",
+  "RSDeleteMenu": "Verwijderen",
   "RSFileLinkWindowBitteDateienAuswahlenKeineOrdner": "Kies bestanden, geen mappen.",
   "RSFileLinkWindowDasDateifensterGehortNochZuEiner": "Het bestandsvenster hoort nog bij een andere e-mail. Kies daar eerst Gereed.",
   "RSFileLinkWindowDateienAuswahlen": "Bestanden kiezen …",
@@ -206,5 +206,7 @@
   "RSReminderDueMany": "%d herinneringen zijn vervallen.",
   "RSStickyReminderMany": "%d bureaubladnotities herinneren je ergens aan.",
   "RSStickyWaitingSuffix": " (wacht)",
-  "RSStickyWakeTime": " Wekken: %s, %s uur"
+  "RSStickyWakeTime": " Wekken: %s, %s uur",
+  "RSDesktopNoteReceived": "Desktopnotitie ‘%s’ ontvangen van ‘%s’.",
+  "RSExchangeUnknownSender": "Onbekend apparaat"
 }

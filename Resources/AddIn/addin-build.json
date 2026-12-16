@@ -2,8 +2,8 @@
   "version": 1,
   "files": [
     {
-      "path": "a1e3112d1f79748317fa.css",
-      "sha256": "c961a2dc818ea15671fb79ca45572c3f4ef08b767505c32360b685a4fff7ffc8"
+      "path": "08985f92a42d13c15d02.css",
+      "sha256": "d9dc5cf41f94f70c11782970d92fd0d84f8fd9481a35c747ce8757d4b5609e58"
     },
     {
       "path": "assets/icon-128.png",
@@ -50,12 +50,16 @@
       "sha256": "77ddd9f3bdd27b97747c50b66594b1ac3d1091aed43ae29363015ec6fcd33b9f"
     },
     {
+      "path": "d7c512dacb914ef179d7.css",
+      "sha256": "ceaae4d70eead1f139101fb1d26c975a20889b3b9c6bf4b34001d2b9d9929267"
+    },
+    {
       "path": "editor.html",
-      "sha256": "7aa8109acaca1f3a9ed5bc037b4fd68a29d42db83cdb71da21b6a6c0393f4bf1"
+      "sha256": "9ad719198b99d2e93983459884a0411cf9aca884b954c83be0d2681b3a7b7889"
     },
     {
       "path": "manifest.xml",
-      "sha256": "c53921b59dc0bac811560dd8184509ce2924114ba56ff868c1ee5888c3f485f6"
+      "sha256": "0daedec4108cbf467619cc7de2b0c54511cf2914df0acbb9bb4b4deb331477b3"
     },
     {
       "path": "polyfill.js",
@@ -63,20 +67,20 @@
     },
     {
       "path": "sticky-manager.html",
-      "sha256": "6fb6d5f0623aa26f8083b377e58f3879b482ec914849eed8fc3310b866693491"
+      "sha256": "356f299df10e17de8bae2401320bd84d2df8073e48d5aa9c57d9335ae2938f8c"
     },
     {
       "path": "sticky-manager.js",
-      "sha256": "bc301b152deeb3d8af65c2ff3db5e6541c7ad595e16d9620ebbaadcec73aefbf"
+      "sha256": "c6782c24df12693159a2b12fd230b4f2086ab53d9c3261bc761d7850ff2a203b"
     },
     {
       "path": "taskpane.html",
-      "sha256": "dff508271797b4146dd88885f8b07748c5466f715c0aae77923c518db03dfd1e"
+      "sha256": "05b9e31fe62e34e6f2741bab7482ce9f5d21d4eecd6cfd411ed03968e829979d"
     },
     {
       "path": "taskpane.js",
-      "sha256": "ba9a85831e666ff8494e32ba798b3f014ee0d93a6187e98a7878fa34cc34eb6f"
+      "sha256": "72e32797a55a646a91708d66e5d16b6a3361ac5c4e347f41710e70cd82614e7f"
     }
   ],
-  "buildId": "0efcdb234d78e1980de743b37efa66fc2a57fac38ba83db6eba04ef86020a477"
+  "buildId": "b0f4890e647897d13271d398e80fe3224a691c6230c37dcf946ec272356fefa4"
 }

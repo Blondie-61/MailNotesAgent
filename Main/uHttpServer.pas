@@ -2,7 +2,7 @@
 
 interface
 
-uses uReminderTargets,
+uses uExchangeReceiveSettings,uExchangeService,uExchangeData,uExchangeIdentity,uReminderTargets,
   System.SysUtils,
   System.Hash,
   System.Classes,
@@ -53,6 +53,9 @@ type
     FFileWindow: TFileLinkWindow;
     FEditorWindow: TNoteEditorWindow;
     FStickyWindows:TStickyWindows;
+    FExchange:TExchangeService;
+    FExchangeReceivedNotifier:TReminderTargetNotifier;
+    FPendingReceived:TArray<string>;
     FEditorGeneration: Int64;
     FFileLinkGeneration: Int64;
 
@@ -64,6 +67,8 @@ type
     FPendingOpenSubject: string;
     FPendingOpenExpiresAt: TDateTime;
 
+    procedure ExchangeReceived(const ID:string);
+    procedure HandleExchange(Request:TIdHTTPRequestInfo;Response:TIdHTTPResponseInfo);
     function BackupFingerprint:string;
     procedure CaptureBackup(const Directory:string;const Captured:TProc<string>=nil);
     procedure HandleServerException(AContext: TIdContext; AException: Exception);
@@ -86,6 +91,7 @@ type
     procedure HandleDatabasePath(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleDatabaseBackup(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleNotFound(AResponseInfo: TIdHTTPResponseInfo);
+    procedure HandleReceiveSettings(ARequestInfo:TIdHTTPRequestInfo;AResponseInfo:TIdHTTPResponseInfo);
     procedure HandleAutoLockSettings(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure HandleEditor(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
     procedure RequireEditorSession(const Token, MailID: string);
@@ -147,6 +153,7 @@ type
     procedure NotifyDueReminders(const Notify: TProc<Integer>);
     procedure NotifyDueReminderTargets(const Notify:TReminderTargetNotifier);
     procedure SetStickyReminderTargetNotifier(const Notify:TReminderTargetNotifier);
+    procedure SetExchangeReceivedNotifier(const Notify:TReminderTargetNotifier);
     procedure ActivateReminderTarget(const Target:TReminderTarget;CloseNote:Boolean);
     procedure Start;
     procedure Stop;
@@ -174,6 +181,37 @@ uAgentText, {$IF Defined(MSWINDOWS)}
 procedure THttpServer.CaptureEditorPreview(const FileName:string);
 begin FEditorWindow.CapturePreview(FileName);end;
 {$ENDIF}
+procedure THttpServer.ExchangeReceived(const ID:string);
+var D,C:TJSONObject;Target:TReminderTarget;PeerID:string;
+begin
+ TMonitor.Enter(FDatabaseLock);
+ try
+  if not Assigned(FExchangeReceivedNotifier) or (FExchange=nil) then begin
+   if Length(FPendingReceived)<100 then FPendingReceived:=FPendingReceived+[ID];Exit;
+  end;
+  D:=FStickyWindows.Store.Get(ID);
+  try
+   Target:=TReminderTarget.Create('received',ID,D.GetValue<string>('title',RSStickyNote),D.GetValue<string>('createdUtc',''));
+   PeerID:=D.GetValue<TJSONObject>('transfer').GetValue<string>('peerId');
+   C:=FExchange.Data.Load('contacts',PeerID);
+   try if C<>nil then Target.Sender:=C.GetValue<string>('name','');finally C.Free;end;
+   if Target.Sender='' then Target.Sender:=RSExchangeUnknownSender;
+   FExchangeReceivedNotifier([Target]);
+  finally D.Free;end;
+ finally TMonitor.Exit(FDatabaseLock);end;
+end;
+procedure THttpServer.SetExchangeReceivedNotifier(const Notify:TReminderTargetNotifier);
+var Pending:TArray<string>;
+begin
+ TMonitor.Enter(FDatabaseLock);
+ try
+  FExchangeReceivedNotifier:=Notify;
+  if Assigned(Notify) then begin
+   Pending:=FPendingReceived;FPendingReceived:=nil;
+   for var ID in Pending do try ExchangeReceived(ID);except on E:Exception do TMNDiagnostics.Error('ExchangeNotification',E.Message);end;
+  end;
+ finally TMonitor.Exit(FDatabaseLock);end;
+end;
 procedure THttpServer.SetStickyReminderTargetNotifier(const Notify:TReminderTargetNotifier);
 begin FStickyWindows.SetReminderTargetNotifier(Notify);end;
 procedure THttpServer.NotifyDueReminderTargets(const Notify:TReminderTargetNotifier);
@@ -188,11 +226,12 @@ begin
   // current record; never create a deleted note or execute a URL from a payload.
   TMonitor.Enter(FDatabaseLock);
   try
-    if Target.Kind='sticky' then begin
+    if (Target.Kind='sticky') or (Target.Kind='received') then begin
       D:=FStickyWindows.Store.Get(Target.ID);
       try
         if CloseNote then begin
-          if D.GetValue<string>('reminderUtc','')=Target.DueUTC then FStickyWindows.RequestHide(Target.ID);
+          if ((Target.Kind='sticky') and (D.GetValue<string>('reminderUtc','')=Target.DueUTC)) or
+             ((Target.Kind='received') and (D.GetValue<string>('createdUtc','')=Target.DueUTC)) then FStickyWindows.RequestHide(Target.ID);
         end else FStickyWindows.Open(Target.ID);
       finally D.Free;end;
     end else if Target.Kind='mail' then begin
@@ -283,6 +322,7 @@ begin
   try
     Stop;
   finally
+    FreeAndNil(FExchange);
     FServer.Free;
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
     FSSLIOHandler.Free;
@@ -298,6 +338,8 @@ begin
 end;
 
 procedure THttpServer.Start;
+const
+ {$IFDEF MAILNOTES_HTTP_TEST}ExchangePort=48584;{$ELSE}ExchangePort=48572;{$ENDIF}
 begin
   if FServer.Active then
     Exit;
@@ -343,6 +385,22 @@ begin
 {$ENDIF}
   FServer.DefaultPort := TRuntimeConfig.HttpPort;
   FServer.Active := True;
+  if FExchange=nil then begin
+    var Root:=TPath.Combine(TAppPaths.DataDirectory,'Exchange');var Cert,Key:string;
+    EnsureExchangeCertificate(Root,Cert,Key);
+    FExchange:=TExchangeService.Create(Root,Cert,Key,
+      function(Package:TJSONObject;const PeerID,Hash:string):string
+      begin
+        TMonitor.Enter(FDatabaseLock);
+        try Result:=FStickyWindows.Store.ImportExchange(Package,PeerID,Hash);
+        finally TMonitor.Exit(FDatabaseLock);end;
+      end,ExchangePort,nil,True,
+      procedure(ID:string)
+      begin
+        ExchangeReceived(ID);
+        if TExchangeReceiveSettings.Enabled then FStickyWindows.ShowReceived(ID);
+      end);
+  end;
   FStickyWindows.Restore;
 end;
 
@@ -350,6 +408,7 @@ procedure THttpServer.Stop;
 begin
   if FServer.Active then
     FServer.Active := False;
+  FreeAndNil(FExchange);
 end;
 
 function THttpServer.ChangeDatabasePath(
@@ -438,6 +497,8 @@ var Restored:Boolean;
 begin
   if not TMonitor.TryEnter(FBackupLock) then raise Exception.Create(AgentText('Eine MailNotes-Sicherung oder Wiederherstellung läuft bereits.'));
   try
+    if FExchange<>nil then FExchange.Pause(True);
+    try
     TMonitor.Enter(FDatabaseLock);
     try
       if FEditorWindow.BlocksBackupRestore then raise Exception.Create(AgentText('Bitte schließen Sie vor der Wiederherstellung alle MailNotes-Editoren und Haftnotizen.')+sLineBreak+sLineBreak+FEditorWindow.Session.Snapshot.Subject);
@@ -449,6 +510,7 @@ begin
         Inc(FFileLinkGeneration);Inc(FEditorGeneration);Restored:=True;
       finally FStickyWindows.EndBackupRestore(Restored);end;
     finally TMonitor.Exit(FDatabaseLock);end;
+    finally if FExchange<>nil then FExchange.Pause(False);end;
   finally TMonitor.Exit(FBackupLock);end;
 end;
 
@@ -499,6 +561,8 @@ begin
   if SameText(ARequestInfo.Document, '/appearance') then
   begin HandleAppearance(ARequestInfo, AResponseInfo);Exit;end;
 
+  if SameText(ARequestInfo.Document,'/exchange/receive/settings') then begin HandleReceiveSettings(ARequestInfo,AResponseInfo);Exit;end;
+  if ARequestInfo.Document.StartsWith('/sticky/exchange/') then begin HandleExchange(ARequestInfo,AResponseInfo);Exit;end;
   if ARequestInfo.Document.StartsWith('/sticky/') then begin HandleSticky(ARequestInfo,AResponseInfo);Exit;end;
 
   if ARequestInfo.Document.StartsWith('/editor/') then
@@ -942,7 +1006,7 @@ begin
     AResponseInfo,
     '{' +
     '"name":"MailNotesAgent",' +
-    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true,"noteVersions":true,"iconAppearance":true,"noteLock":true,"noteAutoLock":true,"nativeEditor":true,"stickyNotes":true,"stickyFileLinks":true,"stickyDirectCopy":true,"stickyPolicies":true,"stickyWindowPicker":true,"stickyCompactWindows":true,"stickyAccessProbe":true,"stickyContextWindowFix":true,"stickyMenuToggle":true,"stickyManagerActiveSpace":true,"stickySnoozeHides":true,"stickyScheduledReminderHides":true,"stickyNativeImages":true},' +
+    '"capabilities":{"noteImages":true,"noteWorkflow":true,"fileLinks":true,"noteVersions":true,"iconAppearance":true,"noteLock":true,"noteAutoLock":true,"exchangeReceiveSettings":true,"nativeEditor":true,"stickyNotes":true,"stickyFileLinks":true,"stickyDirectCopy":true,"stickyPolicies":true,"stickyWindowPicker":true,"stickyCompactWindows":true,"stickyAccessProbe":true,"stickyContextWindowFix":true,"stickyMenuToggle":true,"stickyManagerActiveSpace":true,"stickySnoozeHides":true,"stickyScheduledReminderHides":true,"stickyNativeImages":true},' +
     '"debugEnabled":' + LowerCase(BoolToStr(TMNDiagnostics.DebugEnabled, True)) + ',' +
     '"version":"' + JsonEscape(TAppInfo.Version) + '",' +
     '"platform":"' + JsonEscape(TAppInfo.PlatformName) + '",' +
@@ -1103,6 +1167,28 @@ begin
   end;
 end;
 
+procedure THttpServer.HandleReceiveSettings(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
+var Value, Origin, Scheme: string;
+begin
+  Origin := ARequestInfo.RawHeaders.Values['Origin'];
+  if TRuntimeConfig.UseHttps then Scheme := 'https://' else Scheme := 'http://';
+  if (Origin <> '') and not TRuntimeConfig.IsAllowedCorsOrigin(Origin) and
+     not SameText(Origin, Scheme + 'localhost:' + TRuntimeConfig.HttpPort.ToString) and
+     not SameText(Origin, Scheme + '127.0.0.1:' + TRuntimeConfig.HttpPort.ToString) then
+  begin SendJson(AResponseInfo, '{"error":"origin_not_allowed"}', 403);Exit;end;
+  if SameText(ARequestInfo.Command, 'POST') then
+  begin
+    if ARequestInfo.RawHeaders.Values['X-MailNotes-Exchange'] <> '1' then
+    begin SendJson(AResponseInfo, '{"error":"missing_exchange_header"}', 403);Exit;end;
+    Value := ARequestInfo.Params.Values['enabled'];
+    if (Value <> '0') and (Value <> '1') then
+    begin SendJson(AResponseInfo, '{"error":"invalid_enabled"}', 400);Exit;end;
+    TExchangeReceiveSettings.SetEnabled(Value = '1');
+  end else if not SameText(ARequestInfo.Command, 'GET') then
+  begin SendJson(AResponseInfo, '{"error":"method_not_allowed"}', 405);Exit;end;
+  SendJson(AResponseInfo, TExchangeReceiveSettings.Json);
+end;
+
 procedure THttpServer.HandleAutoLockSettings(ARequestInfo: TIdHTTPRequestInfo; AResponseInfo: TIdHTTPResponseInfo);
 var Value, Origin, Scheme: string;
 begin
@@ -1250,6 +1336,41 @@ begin
   try FStickyWindows.Remove(ID);finally TMonitor.Exit(FDatabaseLock);end;
 end;
 
+procedure THttpServer.HandleExchange(Request:TIdHTTPRequestInfo;Response:TIdHTTPResponseInfo);
+var D:TJSONObject;IDs:TArray<string>;ID,Token,Path,Origin,Scheme:string;
+ function P(const Name:string):string;begin Result:=Request.Params.Values[Name];end;
+begin
+ D:=nil;
+ try
+  Origin:=Request.RawHeaders.Values['Origin'];Scheme:='http://';if TRuntimeConfig.UseHttps then Scheme:='https://';
+  if (Request.RawHeaders.Values['X-MailNotes-Sticky']<>'1') or
+    ((Origin<>'') and not SameText(Origin,Scheme+'localhost:'+TRuntimeConfig.HttpPort.ToString) and not SameText(Origin,Scheme+'127.0.0.1:'+TRuntimeConfig.HttpPort.ToString)) then raise EExchange.Create('unauthorized');
+  ID:=P('id');Token:=P('token');if Token='' then Token:=Request.RawHeaders.Values['X-MailNotes-Editor-Session'];Path:=Request.Document;
+  TMonitor.Enter(FDatabaseLock);
+  try if FStickyWindows.Snapshot(ID,Token).State<>'open' then raise EExchange.Create('unauthorized');
+  finally TMonitor.Exit(FDatabaseLock);end;
+  if FExchange=nil then raise EExchange.Create('receiver_unavailable');
+  if (Path='/sticky/exchange/state') and (Request.Command='GET') then D:=FExchange.State
+  else if Request.Command='POST' then begin
+    if Path='/sticky/exchange/configure' then FExchange.Configure(P('name'),P('host'))
+    else if Path='/sticky/exchange/enable' then FExchange.Enable(P('enabled')='1')
+    else if Path='/sticky/exchange/invitation' then D:=TJSONObject.Create.AddPair('code',FExchange.Invitation)
+    else if Path='/sticky/exchange/connect' then FExchange.Connect(P('code'))
+    else if Path='/sticky/exchange/cancel' then FExchange.Data.Cancel(P('transferId'))
+    else if Path='/sticky/exchange/send' then begin
+      if ID='manager' then raise EExchange.Create('note_missing');
+      if P('documents')<>'' then IDs:=P('documents').Split([',']);
+      var Packet:=TExchangeData.MakePackage(FStickyWindows.Store,ID,FExchange.DeviceID,P('contact'),IDs);
+      try D:=TJSONObject.Create.AddPair('id',FExchange.Queue(Packet,P('contact')));finally Packet.Free;end;
+    end else raise EExchange.Create('unsupported_route');
+  end else raise EExchange.Create('unsupported_route');
+  if D=nil then D:=TJSONObject.Create.AddPair('ok',TJSONBool.Create(True));SendJson(Response,D.ToJSON);
+ except on E:Exception do begin
+  D.Free;var ErrorCode:='request_failed';if E is EExchange then ErrorCode:=E.Message;D:=TJSONObject.Create.AddPair('error',ErrorCode);SendJson(Response,D.ToJSON,400);
+ end;end;
+ D.Free;
+end;
+
 procedure THttpServer.HandleSticky(ARequestInfo:TIdHTTPRequestInfo;AResponseInfo:TIdHTTPResponseInfo);
 var Origin,Scheme,ID,Token,Path,Body,Color:string;Doc,Payload,Response:TJSONObject;Value:TJSONValue;S:TEditorSnapshot;N:TNote;Images:TArray<TNoteImage>;Image:TNoteImage;FileLinks:TArray<TNoteFileLink>;
   function P(const Key:string):string;
@@ -1303,6 +1424,15 @@ begin
       if ID='' then raise Exception.Create(RSHttpServerHaftnotizFehlt);
       if SameText(Path,'/sticky/close') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Hide(ID,Token);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       NeedSession;
+      if SameText(Path,'/sticky/delete-effect') and SameText(ARequestInfo.Command,'POST') then begin
+        if (ID='manager') or ((P('enabled')<>'0') and (P('enabled')<>'1')) then raise Exception.Create('invalid_effect_request');
+        FStickyWindows.PrepareDeleteEffect(ID,P('enabled')='1');SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
+      if SameText(Path,'/sticky/lock') and SameText(ARequestInfo.Command,'POST') then begin
+        if (P('locked')<>'true') and (P('locked')<>'false') then raise Exception.Create('invalid_lock_request');
+        var Revision:=FStickyWindows.Store.SetLocked(ID,P('locked')='true',StrToInt64(P('expectedRevision')));
+        SendJson(AResponseInfo,'{"locked":'+P('locked')+',"revision":'+Revision.ToString+'}');Exit;
+      end;
       if Path.StartsWith('/sticky/note-link/') then begin
         if ID='manager' then raise EStickyConflict.Create(AgentText('Notizlinks stehen nur in Desktopnotizen zur Verfügung.'));
         if SameText(Path,'/sticky/note-link/backlinks') and SameText(ARequestInfo.Command,'GET') then begin
@@ -1404,7 +1534,7 @@ begin
         if SameText(Path,'/sticky/files') and SameText(ARequestInfo.Command,'GET') then begin
           var A:=TJSONArray.Create;
           if Files<>nil then for var L in Files do A.AddElement(TJSONObject.Create.AddPair('id',L.GetValue<string>('id'))
-            .AddPair('name',FileNameOnly(L.GetValue<string>('path')))
+            .AddPair('name',L.GetValue<string>('name',FileNameOnly(L.GetValue<string>('path'))))
             .AddPair('path',L.GetValue<string>('path')).AddPair('local',TJSONBool.Create(L.GetValue<string>('platform')=TAppInfo.PlatformName)));
           Response:=TJSONObject.Create.AddPair('ok',TJSONBool.Create(True)).AddPair('files',A);SendJson(AResponseInfo,Response.ToJSON);Exit;
         end;
@@ -1431,12 +1561,13 @@ begin
         Response:=TJSONObject.Create.AddPair('state',S.State).AddPair('ready',TJSONBool.Create(S.Ready)).AddPair('closeRequested',TJSONBool.Create(S.CloseRequested))
           .AddPair('closeRevision',TJSONNumber.Create(S.CloseRevision)).AddPair('filesRevision',TJSONNumber.Create(S.FilesRevision)).AddPair('feedback',S.Feedback).AddPair('color',Doc.GetValue<string>('color'))
           .AddPair('supportsAppearance',TJSONBool.Create(True)).AddPair('opacity',TJSONNumber.Create(Doc.GetValue<Integer>('opacity',100))).AddPair('ghost',TJSONBool.Create(Doc.GetValue<Boolean>('ghost',False))).AddPair('supportsNativeImages',TJSONBool.Create(True)).AddPair('supportsPolicies',TJSONBool.Create(True)).AddPair('supportsPopup',TJSONBool.Create(True)).AddPair('popupExpanded',TJSONBool.Create(FStickyWindows.PopupExpanded(ID))).AddPair('windowWidth',TJSONNumber.Create(S.WindowWidth)).AddPair('windowHeight',TJSONNumber.Create(S.WindowHeight)).AddPair('policy',FStickyWindows.Store.Policy(ID)).AddPair('supportsCollapse',TJSONBool.Create(True)).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('borderless',TJSONBool.Create(True)).AddPair('topmost',TJSONBool.Create(Doc.GetValue<Boolean>('topmost'))).AddPair('sourceMailId',Doc.GetValue<string>('sourceMailId'))
-          .AddPair('attentionRevision',TJSONNumber.Create(S.AttentionRevision))
-          .AddPair('modifiedAt',Doc.GetValue<string>('modifiedUtc',''))
+          .AddPair('supportsToolbarPreference',TJSONBool.Create(True)).AddPair('toolsPinned',TJSONBool.Create(Doc.GetValue<Boolean>('toolsPinned',False))).AddPair('supportsDeleteEffect',TJSONBool.Create(True)).AddPair('deleteEffect',TJSONBool.Create(FStickyWindows.DeleteEffectActive(ID))).AddPair('attentionRevision',TJSONNumber.Create(S.AttentionRevision))
+          .AddPair('isLocked',TJSONBool.Create(Doc.GetValue<Boolean>('isLocked',False))).AddPair('modifiedAt',Doc.GetValue<string>('modifiedUtc',''))
           .AddPair('identity',TJSONObject.Create.AddPair('mailNotesId',ID).AddPair('messageId','sticky:'+ID).AddPair('itemId','').AddPair('conversationId','')
             .AddPair('subject',Doc.GetValue<string>('title')).AddPair('senderName','').AddPair('senderAddress','').AddPair('mailDate',Doc.GetValue<string>('createdUtc')).AddPair('mailboxAddress',Doc.GetValue<string>('sourceMailbox')));
         Response.AddPair('supportsNoteBacklinks', TJSONBool.Create(True)).AddPair('backlinksRevision',TJSONNumber.Create(FStickyWindows.Store.BacklinksRevision));
         Response.AddPair('supportsNoteLinks', TJSONBool.Create(True));
+        Response.AddPair('supportsExchange', TJSONBool.Create(FExchange<>nil));
         Response.AddPair('supportsTitleEditing', TJSONBool.Create(True));
         Response.AddPair('supportsFileLinkPicker', TJSONBool.Create(True));
         SendJson(AResponseInfo,Response.ToJSON);Exit;
@@ -1454,7 +1585,8 @@ begin
         var Opacity:=-1;var Ghost:=-1;
         if P('opacity')<>'' then begin if not TryStrToInt(P('opacity'),Opacity) or (Opacity<10) or (Opacity>100) or (Opacity mod 10<>0) then raise Exception.Create(RSHttpServerUngueltigeDeckkraft);end;
         if P('ghost')<>'' then begin if (P('ghost')<>'0') and (P('ghost')<>'1') then raise Exception.Create(RSHttpServerUngueltigerGhostmode);Ghost:=StrToInt(P('ghost'));end;
-        FStickyWindows.Store.Options(ID,Color,Top,-1,Opacity,Ghost);FStickyWindows.Apply(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;
+        var Tools:=-1;if P('toolsPinned')<>'' then begin if (P('toolsPinned')<>'0') and (P('toolsPinned')<>'1') then raise Exception.Create(RSHttpServerUngueltigeFensteroption);Tools:=StrToInt(P('toolsPinned'));end;
+        FStickyWindows.Store.Options(ID,Color,Top,-1,Opacity,Ghost,Tools);FStickyWindows.Apply(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;
       end;
       if SameText(Path,'/sticky/delete') and SameText(ARequestInfo.Command,'POST') then begin
         if ID='manager' then DeleteStickyNote(P('noteId')) else DeleteStickyNote(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;
@@ -1466,7 +1598,7 @@ begin
         Doc:=FStickyWindows.Store.Get(ID);var A:=TJSONArray.Create;
         for var I in Doc.GetValue<TJSONArray>('images') do A.AddElement(TJSONObject.Create.AddPair('imageId',I.GetValue<string>('imageId')).AddPair('mediaType',I.GetValue<string>('mediaType')));
         Response:=TJSONObject.Create.AddPair('found',TJSONBool.Create(True)).AddPair('mailNotesId',ID).AddPair('revision',TJSONNumber.Create(Doc.GetValue<Int64>('revision')))
-          .AddPair('content',Doc.GetValue<string>('content')).AddPair('links',Doc.GetValue<string>('links')).AddPair('isLocked',TJSONBool.Create(False)).AddPair('isFavorite',TJSONBool.Create(False))
+          .AddPair('content',Doc.GetValue<string>('content')).AddPair('links',Doc.GetValue<string>('links')).AddPair('isLocked',TJSONBool.Create(Doc.GetValue<Boolean>('isLocked',False))).AddPair('isFavorite',TJSONBool.Create(False))
           .AddPair('reminderUtc','').AddPair('completedUtc','').AddPair('createdAt',Doc.GetValue<string>('createdUtc')).AddPair('modifiedAt',Doc.GetValue<string>('modifiedUtc')).AddPair('images',A);
         SendJson(AResponseInfo,Response.ToJSON);Exit;
       end;
@@ -1479,7 +1611,7 @@ begin
       if SameText(Path,'/sticky/external-open') and SameText(ARequestInfo.Command,'POST') then begin FEditorWindow.OpenExternal(P('url'));SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       SendJson(AResponseInfo,'{"error":"sticky_not_found"}',404);
     except
-      on E:ENoteLocked do SendJson(AResponseInfo,'{"error":"note_locked","message":"Bitte den grossen Editor zuerst schliessen."}',423);
+      on E:ENoteLocked do SendJson(AResponseInfo,'{"error":"note_locked","message":"'+JsonEscape(AgentText('Die Notiz ist gesperrt. Bitte zuerst entsperren.'))+'"}',423);
       on E:EStickyConflict do SendJson(AResponseInfo,'{"error":"sticky_conflict","message":"'+JsonEscape(E.Message)+'"}',409);
       on E:Exception do SendJson(AResponseInfo,'{"error":"sticky_error","message":"'+JsonEscape(E.Message)+'"}',400);
     end;
@@ -2904,7 +3036,7 @@ begin
   AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Origin'] := Origin;
   AResponseInfo.CustomHeaders.Values['Vary'] := 'Origin';
   AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Methods'] := 'GET, POST, DELETE, OPTIONS';
-  AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Headers'] := 'Content-Type, X-MailNotes-Language, X-MailNotes-FileLinks, X-MailNotes-Appearance, X-MailNotes-Lock, X-MailNotes-Editor, X-MailNotes-Sticky, X-MailNotes-Editor-Session';
+  AResponseInfo.CustomHeaders.Values['Access-Control-Allow-Headers'] := 'Content-Type, X-MailNotes-Language, X-MailNotes-Exchange, X-MailNotes-FileLinks, X-MailNotes-Appearance, X-MailNotes-Lock, X-MailNotes-Editor, X-MailNotes-Sticky, X-MailNotes-Editor-Session';
   AResponseInfo.CustomHeaders.Values['Access-Control-Max-Age'] := '600';
 end;
 

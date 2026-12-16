@@ -28,6 +28,14 @@ begin
   end;Check(Calls=2,'Both pending invocations survive independent launches and are consumed once');
 
   Check(TLanguageSettings.ActiveLanguage=ParamStr(2),'Requested test language must be active');
+  var Receipt:=TReminderTarget.Create('received',Target.ID,'TEST','2026-12-16T08:00:00Z');Receipt.Sender:='Blabla';
+  Check(TReminderTarget.Decode(Receipt.Encode,Decoded) and (Decoded.Kind='received') and (Decoded.Sender='Blabla'),'Receipt payload preserves sender and kind');
+  Check(TReminderProtocol.ParseURL(TReminderProtocol.URL([Receipt]),Targets) and (Targets[0].Sender='Blabla'),'Receipt activation protocol roundtrip');
+  if TLanguageSettings.ActiveLanguage='de' then Check(Receipt.ReceivedText='Desktop-Notiz „TEST“ von „Blabla“ empfangen.','German receipt')
+  else if TLanguageSettings.ActiveLanguage='en' then Check(Receipt.ReceivedText='Desktop note “TEST” received from “Blabla”.','English receipt')
+  else Check(Receipt.ReceivedText='Desktopnotitie ‘TEST’ ontvangen van ‘Blabla’.','Dutch receipt');
+  Receipt.Title:='Line'+#13#10+'two';Check(not Receipt.ReceivedText.Contains(#10),'Receipt is a single concise sentence');
+
   if TLanguageSettings.ActiveLanguage='en' then Check(AgentText('Notiz anzeigen')='Show note','English action text')
   else if TLanguageSettings.ActiveLanguage='nl' then Check(AgentText('Notiz anzeigen')='Notitie tonen','Dutch action text')
   else Check(AgentText('Notiz anzeigen')='Notiz anzeigen','German action text');

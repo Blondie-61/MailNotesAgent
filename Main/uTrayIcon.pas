@@ -123,6 +123,7 @@ type
     FStickyMenuHints:TArray<string>;FStickyHint:THintWindow;FStickyHintText:string;
     FUseLightInk: Boolean;
     FIconHandle: HICON;
+    FTrayImageSize:TSize;
     FIconAdded: Boolean;
     FShutdownMessage: UINT;
     FUpdateAvailable: Boolean;
@@ -252,7 +253,7 @@ uses
   Winapi.CommDlg,
   System.Classes,
   System.StrUtils,
-  uTrayIconResources,
+  uTrayIconResources,uWindowsTrayImage,
   uStatusDialog,
   uGraphAuth,
   uGraphAccounts,
@@ -479,6 +480,8 @@ begin
     if (FIconStyle <> TIconAppearance.Style)
 {$IF Defined(MSWINDOWS)}
        or (FUseLightInk <> TIconAppearance.UseLightInk)
+       or (FTrayImageSize.cx <> CurrentTrayImageSize.cx)
+       or (FTrayImageSize.cy <> CurrentTrayImageSize.cy)
 {$ENDIF}
     then UpdateTrayIcon;
   except on E: Exception do TMNDiagnostics.Error('Appearance', E.Message);end;
@@ -507,13 +510,13 @@ begin
   try
 {$IFDEF MACOS}
     for var Target in Targets do begin
-      if Target.Kind='sticky' then Text:=RSTrayIconEineDesktopNotizErinnertDich else Text:=RSReminderDueOne;
+      if Target.Kind='received' then Text:=Target.ReceivedText else if Target.Kind='sticky' then Text:=RSTrayIconEineDesktopNotizErinnertDich else Text:=RSReminderDueOne;
       FReminderActions.Deliver(Target,Text);
     end;
 {$ELSEIF Defined(MSWINDOWS)}
     if Length(Targets)=1 then begin
-      if Targets[0].Kind='sticky' then Text:=RSTrayIconEineDesktopNotizErinnertDich else Text:=RSReminderDueOne;
-      if Targets[0].Title<>'' then Text:=Text+sLineBreak+Targets[0].Title;
+      if Targets[0].Kind='received' then Text:=Targets[0].ReceivedText else if Targets[0].Kind='sticky' then Text:=RSTrayIconEineDesktopNotizErinnertDich else Text:=RSReminderDueOne;
+      if (Targets[0].Kind<>'received') and (Targets[0].Title<>'') then Text:=Text+sLineBreak+Targets[0].Title;
     end else if Targets[0].Kind='sticky' then Text:=Format(RSStickyReminderMany,[Length(Targets)])
     else Text:=Format(RSReminderDueMany,[Length(Targets)]);
     FWindowsReminderActions.Deliver(Targets,Text);
@@ -663,6 +666,7 @@ begin
   FBackupScheduler := TBackupScheduler.Create(FHttpServer);
   FBackupScheduler.Start;
   FHttpServer.SetStickyReminderTargetNotifier(QueueReminderTargets);
+  FHttpServer.SetExchangeReceivedNotifier(QueueReminderTargets);
   FReminderScheduler := TReminderScheduler.Create(FHttpServer,
     procedure(const Targets:TReminderTargets)
     begin
@@ -680,7 +684,7 @@ end;
 
 destructor TTrayIcon.Destroy;
 begin
-  if FHttpServer<>nil then FHttpServer.SetStickyReminderTargetNotifier(nil);
+  if FHttpServer<>nil then begin FHttpServer.SetExchangeReceivedNotifier(nil);FHttpServer.SetStickyReminderTargetNotifier(nil);end;
   if FWindowHandle <> 0 then KillTimer(FWindowHandle, TIMER_APPEARANCE);
   FReminderScheduler.Free;
 {$IFDEF MACOS}FReminderActions.Free;{$ENDIF}
@@ -942,11 +946,9 @@ var
 begin
   FIconStyle := TIconAppearance.Style;
   FUseLightInk := TIconAppearance.UseLightInk;
-  NewIcon := 0;
-  if IconResourceID in [0, 3, 6] then
-    NewIcon := LoadImage(HInstance,
-      PChar(TIconAppearance.WindowsResourceName(FIconStyle, IconResourceID = 6, FUseLightInk)),
-      IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
+  FTrayImageSize:=CurrentTrayImageSize;
+  var Badge:=0;if IconResourceID in [1,4] then Badge:=1 else if IconResourceID in [2,5] then Badge:=2;
+  NewIcon:=LoadTrayImage(TIconAppearance.WindowsResourceName(FIconStyle,IconResourceID=6,FUseLightInk),FTrayImageSize,Badge);
   if NewIcon = 0 then NewIcon := CreateMailNotesIcon(IconResourceID);
 
   // CopyIcon liefert auch für das Fallback ein eigenes Handle. Dadurch kann
@@ -2087,6 +2089,7 @@ begin
   FBackupScheduler := TBackupScheduler.Create(FHttpServer);
   FBackupScheduler.Start;
   FHttpServer.SetStickyReminderTargetNotifier(QueueReminderTargets);
+  FHttpServer.SetExchangeReceivedNotifier(QueueReminderTargets);
   FReminderScheduler := TReminderScheduler.Create(FHttpServer,
     procedure(const Targets:TReminderTargets)
     begin
@@ -2098,7 +2101,7 @@ end;
 
 destructor TTrayIcon.Destroy;
 begin
-  if FHttpServer<>nil then FHttpServer.SetStickyReminderTargetNotifier(nil);
+  if FHttpServer<>nil then begin FHttpServer.SetExchangeReceivedNotifier(nil);FHttpServer.SetStickyReminderTargetNotifier(nil);end;
   if FAppearanceTimer <> nil then
   begin FAppearanceTimer.invalidate;FAppearanceTimer.release;FAppearanceTimer := nil;end;
   FReminderScheduler.Free;
@@ -2321,6 +2324,15 @@ begin
   // warning/error artwork keeps its rendered colors and alpha semantics.
   if FState = tsOK then NewImage.setSize(NSMakeSize(22, 22))
   else NewImage.setSize(NSMakeSize(18, 18));
+  if (FIconStyle='monochrome') and (FState=tsOK) then begin
+    // Template artwork is tinted by macOS, so RGB gray alone would be ignored.
+    // Keep native light/dark adaptation and soften only the image's ink alpha.
+    var SoftImage:=TNSImage.Wrap(TNSImage.Alloc.initWithSize(NewImage.size));
+    SoftImage.lockFocus;
+    try NewImage.drawInRect(NSMakeRect(0,0,22,22),NSMakeRect(0,0,22,22),NSCompositeSourceOver,0.70);
+    finally SoftImage.unlockFocus;end;
+    NewImage.release;NewImage:=SoftImage;
+  end;
   NewImage.setTemplate((FIconStyle = 'monochrome') and (FState = tsOK));
   FStatusItem.setImage(NewImage);
 
@@ -3041,7 +3053,7 @@ end;
 
 destructor TTrayIcon.Destroy;
 begin
-  if FHttpServer<>nil then FHttpServer.SetStickyReminderTargetNotifier(nil);
+  if FHttpServer<>nil then begin FHttpServer.SetExchangeReceivedNotifier(nil);FHttpServer.SetStickyReminderTargetNotifier(nil);end;
   FReminderScheduler.Free;
 {$IFDEF MACOS}FReminderActions.Free;{$ENDIF}
 {$IFDEF MSWINDOWS}FWindowsReminderActions.Free;{$ENDIF}

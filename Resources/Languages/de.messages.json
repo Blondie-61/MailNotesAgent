@@ -2,7 +2,7 @@
   "RSCancel": "Abbrechen",
   "RSClose": "Schließen",
   "RSDelete": "Löschen",
-  "RSDeleteMenu": "Löschen …",
+  "RSDeleteMenu": "Löschen",
   "RSFileLinkWindowBitteDateienAuswahlenKeineOrdner": "Bitte Dateien auswählen – keine Ordner.",
   "RSFileLinkWindowDasDateifensterGehortNochZuEiner": "Das Dateifenster gehört noch zu einer anderen Mail. Bitte dort zuerst Fertig wählen.",
   "RSFileLinkWindowDateienAuswahlen": "Dateien auswählen …",
@@ -206,5 +206,7 @@
   "RSReminderDueMany": "%d Wiedervorlagen sind fällig.",
   "RSStickyReminderMany": "%d Desktop-Notizen erinnern Dich.",
   "RSStickyWaitingSuffix": " (wartet)",
-  "RSStickyWakeTime": " Aufwecken: %s, %s Uhr"
+  "RSStickyWakeTime": " Aufwecken: %s, %s Uhr",
+  "RSDesktopNoteReceived": "Desktop-Notiz „%s“ von „%s“ empfangen.",
+  "RSExchangeUnknownSender": "Unbekanntes Gerät"
 }

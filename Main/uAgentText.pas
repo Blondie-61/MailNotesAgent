@@ -211,14 +211,16 @@ var
   RSStickyReminderMany: string;
   RSStickyWaitingSuffix: string;
   RSStickyWakeTime: string;
+  RSDesktopNoteReceived: string;
+  RSExchangeUnknownSender: string;
 implementation
 uses System.SysUtils,uLanguageSettings;
 const
-  German:array[0..207] of string = (
+  German:array[0..209] of string = (
     'Abbrechen',
     'Schließen',
     'Löschen',
-    'Löschen …',
+    'Löschen',
     'Bitte Dateien auswählen – keine Ordner.',
     'Das Dateifenster gehört noch zu einer anderen Mail. Bitte dort zuerst Fertig wählen.',
     'Dateien auswählen …',
@@ -422,13 +424,15 @@ const
     '%d Wiedervorlagen sind fällig.',
     '%d Desktop-Notizen erinnern Dich.',
     ' (wartet)',
-    ' Aufwecken: %s, %s Uhr'
+    ' Aufwecken: %s, %s Uhr',
+    'Desktop-Notiz „%s“ von „%s“ empfangen.',
+    'Unbekanntes Gerät'
   );
-  English:array[0..207] of string = (
+  English:array[0..209] of string = (
     'Cancel',
     'Close',
     'Delete',
-    'Delete …',
+    'Delete',
     'Please select files, not folders.',
     'The file window still belongs to another email. Please choose Done there first.',
     'Choose files …',
@@ -632,13 +636,15 @@ const
     '%d reminders are due.',
     '%d desktop notes are reminding you.',
     ' (waiting)',
-    ' Wake up: %s, %s'
+    ' Wake up: %s, %s',
+    'Desktop note “%s” received from “%s”.',
+    'Unknown device'
   );
-  Dutch:array[0..207] of string = (
+  Dutch:array[0..209] of string = (
     'Annuleren',
     'Sluiten',
     'Verwijderen',
-    'Verwijderen …',
+    'Verwijderen',
     'Kies bestanden, geen mappen.',
     'Het bestandsvenster hoort nog bij een andere e-mail. Kies daar eerst Gereed.',
     'Bestanden kiezen …',
@@ -842,9 +848,11 @@ const
     '%d herinneringen zijn vervallen.',
     '%d bureaubladnotities herinneren je ergens aan.',
     ' (wacht)',
-    ' Wekken: %s, %s uur'
+    ' Wekken: %s, %s uur',
+    'Desktopnotitie ‘%s’ ontvangen van ‘%s’.',
+    'Onbekend apparaat'
   );
-  ExtraGerman:array[0..68] of string = (
+  ExtraGerman:array[0..69] of string = (
     'Verwalten ...',
     'Backup-Ziel für MailNotes auswählen',
     'Microsoft Graph hat keine Mailadresse für das angemeldete Konto geliefert.',
@@ -913,9 +921,10 @@ const
     'Diese Notiz ist nicht mehr vorhanden.',
     'Erinnerung öffnen',
     'Notiz konnte nicht geöffnet werden.',
-    'Ungültiger Benachrichtigungsaufruf.'
+    'Ungültiger Benachrichtigungsaufruf.',
+    'Die Notiz ist gesperrt. Bitte zuerst entsperren.'
   );
-  ExtraEnglish:array[0..68] of string = (
+  ExtraEnglish:array[0..69] of string = (
     'Manage …',
     'Choose a backup destination for MailNotes',
     'Microsoft Graph returned no email address for the signed-in account.',
@@ -984,9 +993,10 @@ const
     'This note is no longer available.',
     'Open reminder',
     'The note could not be opened.',
-    'Invalid notification request.'
+    'Invalid notification request.',
+    'This note is locked. Please unlock it first.'
   );
-  ExtraDutch:array[0..68] of string = (
+  ExtraDutch:array[0..69] of string = (
     'Beheren …',
     'Kies een back-uplocatie voor MailNotes',
     'Microsoft Graph heeft geen e-mailadres voor het aangemelde account teruggegeven.',
@@ -1055,7 +1065,8 @@ const
     'Deze notitie is niet meer beschikbaar.',
     'Herinnering openen',
     'De notitie kon niet worden geopend.',
-    'Ongeldige meldingsaanvraag.'
+    'Ongeldige meldingsaanvraag.',
+    'Deze notitie is vergrendeld. Ontgrendel deze eerst.'
   );
 function AgentText(const Source:string):string;
 begin
@@ -1281,6 +1292,8 @@ begin
   RSStickyReminderMany:=AgentText(German[205]);
   RSStickyWaitingSuffix:=AgentText(German[206]);
   RSStickyWakeTime:=AgentText(German[207]);
+  RSDesktopNoteReceived:=AgentText(German[208]);
+  RSExchangeUnknownSender:=AgentText(German[209]);
 end;
 initialization
   InitializeTexts;

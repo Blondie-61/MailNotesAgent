@@ -42,6 +42,12 @@ type
     function prepareForDragOperation(sender:Pointer):Boolean;cdecl;
     function performDragOperation(sender:Pointer):Boolean;cdecl;
   end;
+  IMailNotesWebBackground = interface(WKWebView)
+    ['{D7A1601F-C76D-43E7-94CC-43F61FDAD961}']
+    [MethodName('setValue:forKey:')]
+    procedure setValueForKey(Value:Pointer;Key:NSString);cdecl;
+  end;
+  TMailNotesWebBackground = class(TOCGenericImport<WKWebViewClass,IMailNotesWebBackground>) end;
   IMailNotesWebEditActions = interface(WKWebView)
     ['{E049B620-71A9-4651-9CE2-FB31A3F680E4}']
     procedure cut(sender: Pointer); cdecl;
@@ -96,6 +102,8 @@ type
   TAddStickyFileLinks = reference to function(const Paths: TArray<string>): Integer;
   TNoteEditorWindow=class
   private
+    FDeleteEffect:Boolean;
+    FPaperColor:Integer;
     FMoveToCurrentSpace:Boolean;
 {$IFDEF MACOS}FSpaceCollectionBehavior:NSWindowCollectionBehavior;{$ENDIF}
     FSession:TNoteEditorSession;
@@ -125,6 +133,9 @@ type
     destructor Destroy;override;
     property Session:TNoteEditorSession read FSession;
     procedure ConfigureDesktop(X,Y,Width,Height:Integer;Topmost:Boolean;Borderless:Boolean=True;Collapsed:Boolean=False);
+    procedure PrepareDeleteEffect(Enabled:Boolean);
+    property DeleteEffect:Boolean read FDeleteEffect;
+    procedure SetDesktopPaperColor(const Color:string);
     procedure SetDesktopAppearance(Opacity:Integer;Ghost:Boolean);
     procedure ApplyDesktopBounds(X,Y,Width,Height:Integer;Topmost:Boolean);
     procedure StartDrag;
@@ -158,10 +169,18 @@ uses uAgentText, System.Math, System.IOUtils, System.JSON, System.NetEncoding, S
 {$IF Defined(MSWINDOWS)}
 type TStickyHostForm=class(TForm)
   public EditorOwner:TNoteEditorWindow;
-  protected procedure WndProc(var M:TMessage);override;
+  protected procedure CreateParams(var Params:TCreateParams);override;
+    procedure WndProc(var M:TMessage);override;
+end;
+procedure TStickyHostForm.CreateParams(var Params:TCreateParams);
+begin
+  inherited;
+  if (EditorOwner<>nil) and EditorOwner.FDesktopNote then begin
+    Params.ExStyle:=(Params.ExStyle or WS_EX_TOOLWINDOW) and not WS_EX_APPWINDOW;
+  end;
 end;
 procedure TStickyHostForm.WndProc(var M:TMessage);
-var P:TPoint;R:TRect;LeftEdge,RightEdge,TopEdge,BottomEdge:Boolean;
+var P:TPoint;R:TRect;LeftEdge,RightEdge,TopEdge,BottomEdge:Boolean;Edge:Integer;
 begin
   // TCustomForm.CMShowingChanged calls SW_SHOWNORMAL, which activates before
   // WM_WINDOWPOSCHANGING can add SWP_NOACTIVATE. Keep VCL visibility/children
@@ -176,7 +195,8 @@ begin
     if (M.Msg=WM_NCCALCSIZE) then begin M.Result:=0;Exit;end;
     if M.Msg=WM_NCHITTEST then begin
       P:=Point(SmallInt(LOWORD(M.LParam)),SmallInt(HIWORD(M.LParam)));GetWindowRect(Handle,R);
-      LeftEdge:=P.X<R.Left+6;RightEdge:=P.X>=R.Right-6;TopEdge:=P.Y<R.Top+6;BottomEdge:=P.Y>=R.Bottom-6;
+      Edge:=MulDiv(6,CurrentPPI,96);
+      LeftEdge:=P.X<R.Left+Edge;RightEdge:=P.X>=R.Right-Edge;TopEdge:=P.Y<R.Top+Edge;BottomEdge:=P.Y>=R.Bottom-Edge;
       if EditorOwner.FCollapsed then begin TopEdge:=False;BottomEdge:=False;end;
       if TopEdge and LeftEdge then M.Result:=HTTOPLEFT else if TopEdge and RightEdge then M.Result:=HTTOPRIGHT
       else if BottomEdge and LeftEdge then M.Result:=HTBOTTOMLEFT else if BottomEdge and RightEdge then M.Result:=HTBOTTOMRIGHT
@@ -189,7 +209,7 @@ const SHOW_EDITOR=WM_USER+181;CLOSE_EDITOR=WM_USER+182;
 {$ENDIF}
 constructor TNoteEditorWindow.Create;
 begin
-  inherited;FOpacity:=100;FContextVisible:=True;FWantsFocus:=True;FSession:=TNoteEditorSession.Create;
+  inherited;FPaperColor:=$FFFFFF;FOpacity:=100;FContextVisible:=True;FWantsFocus:=True;FSession:=TNoteEditorSession.Create;
 {$IF Defined(MSWINDOWS)}
 {$IF not Defined(MAILNOTES_HTTP_TEST) or Defined(MAILNOTES_EDITOR_UI_TEST)}
   OleInitialize(nil);FDropWindows:=TList<HWND>.Create;FDrop:=TEditorFileDrop.Create(Self);
@@ -251,6 +271,46 @@ begin
   end;
 {$ELSE}
   if FMac<>nil then begin if Value then begin if FContextAttached then FMac.FWindow.orderFrontRegardless else FMac.FWindow.orderFront(nil);end else FMac.FWindow.orderOut(nil);end;
+{$ENDIF}
+end;
+procedure TNoteEditorWindow.PrepareDeleteEffect(Enabled:Boolean);
+{$IFDEF MSWINDOWS}var Controller:ICoreWebView2Controller2;Color:COREWEBVIEW2_COLOR;{$ENDIF}
+begin
+  if not FDesktopNote or not FBorderless then Exit;
+{$IF Defined(MAILNOTES_HTTP_TEST) and not Defined(MAILNOTES_EDITOR_UI_TEST)}
+  FDeleteEffect:=Enabled;Exit;
+{$ENDIF}
+{$IFDEF MSWINDOWS}
+  if (FForm=nil) or (FWeb=nil) or not Supports(FWeb.ControllerInterface,ICoreWebView2Controller2,Controller) then Exit;
+  FillChar(Color,SizeOf(Color),0);if not Enabled then Color.A:=255;
+  if Winapi.Windows.Failed(Controller.Set_DefaultBackgroundColor(Color)) then Exit;
+  if Enabled then begin
+    FForm.Color:=RGB(0,0,0);
+    SetLayeredWindowAttributes(FForm.Handle,RGB(0,0,0),Round(255*FOpacity/100),LWA_COLORKEY or LWA_ALPHA);
+  end else begin
+    FForm.Color:=FPaperColor;SetDesktopAppearance(FOpacity,FGhost);
+  end;
+{$ELSEIF Defined(MACOS)}
+  if (FMac=nil) or (FMac.FWindow=nil) or (FMac.FWeb=nil) then Exit;
+  TMailNotesWebBackground.Wrap((FMac.FWeb as ILocalObject).GetObjectID).setValueForKey(TNSNumber.OCClass.numberWithBool(not Enabled),StrToNSStr('drawsBackground'));
+  FMac.FWindow.setOpaque(not Enabled);FMac.FWindow.setHasShadow(not Enabled);
+  if Enabled then FMac.FWindow.setBackgroundColor(TNSColor.Wrap(TNSColor.OCClass.clearColor))
+  else FMac.FWindow.setBackgroundColor(TNSColor.Wrap(TNSColor.OCClass.windowBackgroundColor));
+{$ENDIF}
+  FDeleteEffect:=Enabled;
+end;
+procedure TNoteEditorWindow.SetDesktopPaperColor(const Color:string);
+begin
+{$IFDEF MSWINDOWS}
+  FPaperColor:=$FFFFFF;
+  if Color='cream' then FPaperColor:=RGB($FF,$F8,$D9)
+  else if Color='gray' then FPaperColor:=RGB($F2,$F3,$F5)
+  else if Color='mint' then FPaperColor:=RGB($ED,$F7,$EF)
+  else if Color='blue' then FPaperColor:=RGB($ED,$F4,$FC)
+  else if Color='lavender' then FPaperColor:=RGB($F3,$EE,$FB)
+  else if Color='rose' then FPaperColor:=RGB($FC,$EF,$F2)
+  else if Color='apricot' then FPaperColor:=RGB($FF,$F1,$E5);
+  if FForm<>nil then FForm.Color:=FPaperColor;
 {$ENDIF}
 end;
 procedure TNoteEditorWindow.SetDesktopAppearance(Opacity:Integer;Ghost:Boolean);
@@ -380,12 +440,16 @@ begin
 {$ELSE}Result:=(FMac<>nil) and FMac.FWindow.isVisible;{$ENDIF}
 end;
 function TNoteEditorWindow.TestWindowFrame:Boolean;
-{$IFDEF MSWINDOWS}var R:TRect;{$ELSE}var App:NSApplication;E:NSEvent;Deadline:UInt64;{$ENDIF}
+{$IFDEF MSWINDOWS}var R:TRect;P:TPoint;{$ELSE}var App:NSApplication;E:NSEvent;Deadline:UInt64;{$ENDIF}
 begin
 {$IFDEF MSWINDOWS}
   Result:=False;if (FForm=nil) or not FBorderless then Exit;GetWindowRect(FForm.Handle,R);
   Result:=((GetWindowLongPtr(FForm.Handle,GWL_STYLE) and WS_CAPTION)=0) and
-    (SendMessage(FForm.Handle,WM_NCHITTEST,0,MakeLParam(R.Right-2,R.Bottom-2))=HTBOTTOMRIGHT);
+    (SendMessage(FForm.Handle,WM_NCHITTEST,0,MakeLParam(R.Right-2,R.Bottom-2))=HTBOTTOMRIGHT) and
+    ((GetWindowLongPtr(FForm.Handle,GWL_EXSTYLE) and WS_EX_TOOLWINDOW)<>0) and
+    ((GetWindowLongPtr(FForm.Handle,GWL_EXSTYLE) and WS_EX_APPWINDOW)=0);
+  P:=Point(FForm.ClientWidth-2,FForm.ClientHeight-2);
+  Result:=Result and (ChildWindowFromPointEx(FForm.Handle,P,CWP_SKIPINVISIBLE)=FForm.Handle);
 {$ELSE}
   Result:=(FMac<>nil) and FMac.FBorderlessEnabled and ((FMac.FWindow.styleMask and (1 shl 15))<>0) and (FMac.FWindow.titleVisibility=1) and (FMac.FHiddenTitlebar<>nil) and FMac.FHiddenTitlebar.isHidden
     and ((FMac.FWindow.styleMask and NSResizableWindowMask)<>0) and FMac.FWindow.canBecomeKeyWindow;
@@ -572,6 +636,15 @@ begin
     FWeb.OnCreateWebViewCompleted:=WebCreated;FWeb.OnNavigationCompleted:=Navigated;FWeb.OnNavigationStarting:=Navigating;FWeb.OnNewWindowRequested:=NewWindow;
   end;
   if FDesktopNote then begin if FCollapsed then begin FForm.Constraints.MinHeight:=32;FForm.Constraints.MaxHeight:=S.WindowHeight;end else begin FForm.Constraints.MaxHeight:=0;if FBorderless then FForm.Constraints.MinHeight:=StickyMinHeight else FForm.Constraints.MinHeight:=240;end;end;
+  // WebView2 owns its child HWND: leave real native edge pixels for hit testing.
+  // Otherwise the parent's correct WM_NCHITTEST is never reached by the mouse.
+  if FBorderless then begin
+    FForm.Color:=FPaperColor;
+    var Edge:=MulDiv(6,FForm.CurrentPPI,96);
+    FForm.Padding.Left:=Edge;FForm.Padding.Right:=Edge;
+    if FCollapsed then begin FForm.Padding.Top:=0;FForm.Padding.Bottom:=0;end
+    else begin FForm.Padding.Top:=Edge;FForm.Padding.Bottom:=Edge;end;
+  end;
   if FDesktopNote and (S.WindowWidth>0) and ((FLoadedURL='') or FApplyBounds) then begin
     var R:=Screen.DesktopRect;var X:=S.WindowX;var Y:=S.WindowY;
     if (X+S.WindowWidth<R.Left+40) or (X>R.Right-40) then X:=R.Left+80;

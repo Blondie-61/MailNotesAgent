@@ -23,7 +23,7 @@ begin raise Exception.Create(AgentText('Die MailNotes-Sicherung ist unvollständ
 function PayloadPath(const Name:string):Boolean;
 const GUID='[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}';
 begin
-  Result:=(Name='database.sqlite') or TRegEx.IsMatch(Name,'\AStickyNotes/'+GUID+'/(?:note\.json|images/'+GUID+')\z');
+  Result:=(Name='database.sqlite') or TRegEx.IsMatch(Name,'\AStickyNotes/'+GUID+'/(?:note\.json|images/'+GUID+'|files/'+GUID+'(?:\.[a-zA-Z0-9]{1,20})?)\z');
 end;
 procedure Rotate(const Directory:string;Keep:Integer);
 var Files:TArray<string>;L:TList<string>;

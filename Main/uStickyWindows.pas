@@ -50,6 +50,7 @@ type
     procedure EndBackupRestore(Reload:Boolean);
     procedure Restore;
     procedure Open(const ID:string);
+    procedure ShowReceived(const ID:string);
     procedure OpenNewNote;
     procedure Toggle(const ID:string);
     procedure RequestHide(const ID:string);
@@ -59,6 +60,8 @@ type
     procedure Hide(const ID,Token:string);
     procedure Remove(const ID:string);
     procedure Apply(const ID:string);
+    procedure PrepareDeleteEffect(const ID:string;Enabled:Boolean);
+    function DeleteEffectActive(const ID:string):Boolean;
     procedure RequestContextAccess;
     procedure Drag(const ID:string);
     procedure Popup(const ID,Token:string;Expanded:Boolean);
@@ -150,11 +153,15 @@ begin
             try Window.PickFileLinks; finally TMonitor.Enter(FLock); end;
           end;
         end
+        else if C[1]='N' then begin
+          RevealNative(ID);if FWindows.TryGetValue(ID,Window) then Window.DrawAttention;
+        end
         else if C[1]='O' then RevealNative(ID)
         else if C[1]='R' then OpenNative(ID,True,False)
         else if C[1]='C' then begin var P:=ID.IndexOf(':');if P<2 then raise Exception.Create(RSStickyWindowsUngueltigesFensterkommando);CollapseNative(ID.Substring(P+1),ID[1]='1',StrToInt(ID.Substring(1,P-1)));end
         else if C[1]='V' then PopupNative(ID.Substring(1),ID[1]='1')
         else if C[1]='P' then FContext.RequestAccess
+        else if (C[1]='E') or (C[1]='e') then begin if FWindows.TryGetValue(ID,Window) then Window.PrepareDeleteEffect(C[1]='E');end
         else if C[1]='D' then begin if FWindows.TryGetValue(ID,Window) then Window.StartDrag;end
         else if C[1]='A' then begin if FWindows.TryGetValue(ID,Window) and (Window.Session.Snapshot.State='open') then OpenNative(ID);end
         else if FWindows.TryGetValue(ID,Window) then Window.Close;
@@ -200,6 +207,7 @@ begin
       var S:=W.Session.Snapshot;
       if (S.WindowWidth>0) and not StoredBounds then W.ConfigureDesktop(S.WindowX,S.WindowY,S.WindowWidth,S.WindowHeight,D.GetValue<Boolean>('topmost'),True,D.GetValue<Boolean>('collapsed',False))
       else W.ConfigureDesktop(D.GetValue<Integer>('x'),D.GetValue<Integer>('y'),D.GetValue<Integer>('width'),D.GetValue<Integer>('height'),D.GetValue<Boolean>('topmost'),True,D.GetValue<Boolean>('collapsed',False));
+      W.SetDesktopPaperColor(D.GetValue<string>('color','white'));
       W.SetDesktopAppearance(D.GetValue<Integer>('opacity',100),D.GetValue<Boolean>('ghost',False));
     finally D.Free;end;
   end;
@@ -289,12 +297,26 @@ begin
     TMonitor.Enter(FLock);
     try
       if not FWindows.TryGetValue(R.ID,W) or (W.Session.Snapshot.State<>'open') then OpenNative(R.ID,False,False);
-      if FWindows.TryGetValue(R.ID,W) then W.DrawAttention;
+      if FWindows.TryGetValue(R.ID,W) then begin
+        var Policy:=FStore.Policy(R.ID);
+        try
+          var Rule:=Policy.GetValue<TJSONObject>('context',nil);
+          if (Rule=nil) or not Rule.GetValue<Boolean>('enabled',False) then begin
+            W.MoveToCurrentSpace;W.Show(False);
+          end;
+        finally Policy.Free;end;
+        W.DrawAttention;
+      end;
     finally TMonitor.Exit(FLock);end;
   end;
 end;
 procedure TStickyWindows.Open(const ID:string);
 begin if ID<>'manager' then FStore.Options(ID,'',-1,1,-1,0);Enqueue('O'+ID);end;
+procedure TStickyWindows.ShowReceived(const ID:string);
+begin
+  if ID='manager' then raise EStickyConflict.Create(RSStickyWindowsUngueltigeHaftnotiz);
+  FStore.Options(ID,'',-1,1,-1,0);Enqueue('N'+ID);
+end;
 procedure TStickyWindows.OpenNewNote;
 begin
   Enqueue('O' + FStore.CreateBlank);
@@ -351,6 +373,11 @@ procedure TStickyWindows.RequestContextAccess;
 begin Enqueue('P');end;
 procedure TStickyWindows.Drag(const ID:string);
 begin Enqueue('D'+ID);end;
+procedure TStickyWindows.PrepareDeleteEffect(const ID:string;Enabled:Boolean);
+begin if Enabled then Enqueue('E'+ID) else Enqueue('e'+ID);end;
+function TStickyWindows.DeleteEffectActive(const ID:string):Boolean;
+var W:TNoteEditorWindow;
+begin TMonitor.Enter(FLock);try Result:=FWindows.TryGetValue(ID,W) and W.DeleteEffect;finally TMonitor.Exit(FLock);end;end;
 procedure TStickyWindows.Apply(const ID:string);
 begin Enqueue('A'+ID);end;
 {$IF Defined(MAILNOTES_STICKY_TEST)}
@@ -410,7 +437,7 @@ end;
 procedure TStickyWindows.Hide(const ID,Token:string);
 var W:TNoteEditorWindow;
 begin
-  Snapshot(ID,Token);FlushLayout(ID);TMonitor.Enter(FLock);try FManualReveals.Remove(ID);finally TMonitor.Exit(FLock);end;if ID<>'manager' then FStore.Options(ID,'',-1,0);
+  Snapshot(ID,Token);FlushLayout(ID);TMonitor.Enter(FLock);try FManualReveals.Remove(ID);finally TMonitor.Exit(FLock);end;if ID<>'manager' then begin FStore.AutoLock(ID);FStore.Options(ID,'',-1,0);end;
   TMonitor.Enter(FLock);try W:=FWindows[ID];W.Session.Close(Token);FPopupLayouts.Remove(ID);finally TMonitor.Exit(FLock);end;
   Enqueue('H'+ID);
 end;

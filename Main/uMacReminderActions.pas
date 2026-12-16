@@ -83,7 +83,8 @@ var Content:UNMutableNotificationContent;Info:NSMutableDictionary;
 begin
   Content:=TUNMutableNotificationContent.Create;
   try
-    Content.setTitle(StrToNSStr('MailNotes'));Content.setSubtitle(StrToNSStr(Target.Title));Content.setBody(StrToNSStr(MessageText));
+    Content.setTitle(StrToNSStr('MailNotes'));
+    if Target.Kind='received' then Content.setSubtitle(StrToNSStr('')) else Content.setSubtitle(StrToNSStr(Target.Title));Content.setBody(StrToNSStr(MessageText));
     Content.setCategoryIdentifier(StrToNSStr(ReminderCategory));
     Info:=TNSMutableDictionary.Create;
     try Info.setObject((StrToNSStr(Target.Encode) as ILocalObject).GetObjectID,

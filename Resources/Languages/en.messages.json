@@ -2,7 +2,7 @@
   "RSCancel": "Cancel",
   "RSClose": "Close",
   "RSDelete": "Delete",
-  "RSDeleteMenu": "Delete …",
+  "RSDeleteMenu": "Delete",
   "RSFileLinkWindowBitteDateienAuswahlenKeineOrdner": "Please select files, not folders.",
   "RSFileLinkWindowDasDateifensterGehortNochZuEiner": "The file window still belongs to another email. Please choose Done there first.",
   "RSFileLinkWindowDateienAuswahlen": "Choose files …",
@@ -206,5 +206,7 @@
   "RSReminderDueMany": "%d reminders are due.",
   "RSStickyReminderMany": "%d desktop notes are reminding you.",
   "RSStickyWaitingSuffix": " (waiting)",
-  "RSStickyWakeTime": " Wake up: %s, %s"
+  "RSStickyWakeTime": " Wake up: %s, %s",
+  "RSDesktopNoteReceived": "Desktop note “%s” received from “%s”.",
+  "RSExchangeUnknownSender": "Unknown device"
 }

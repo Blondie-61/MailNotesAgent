@@ -2,7 +2,7 @@
 ; Erstellt mit Inno Setup 6
 
 #define MyAppName "MailNotes Agent"
-#define MyAppVersion "1.6.3.0"
+#define MyAppVersion "1.7.0.0"
 #define MySetupVersion "0.2"
 #define MyAppPublisher "MailNotes"
 #define MyAppExeName "MailNotesAgent.exe"
@@ -499,11 +499,27 @@ begin
   end;
 end;
 
+procedure ConfigureDiscoveryFirewall(InstallRule: Boolean);
+var ResultCode: Integer; Rule: String;
+begin
+  Rule := 'name="MailNotes Agent - LAN discovery (UDP 48573)"';
+  Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule ' + Rule,
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if InstallRule then
+    if not Exec(ExpandConstant('{sys}\netsh.exe'),
+      'advfirewall firewall add rule ' + Rule +
+      ' dir=in action=allow program="' + ExpandConstant('{app}\{#MyAppExeName}') +
+      '" protocol=UDP localport=48573 remoteip=localsubnet profile=private,domain',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+      Log('MailNotes: local discovery firewall rule could not be installed; explicit endpoint delivery remains available.');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
     InstallAddinPackage;
+    ConfigureDiscoveryFirewall(True);
     CreateLocalCertificate;
     SaveMailNotesDataDirectory;
   end;
@@ -560,6 +576,7 @@ var
   RemoveCertificateScript: string;
   ResultCode: Integer;
 begin
+  if CurUninstallStep = usPostUninstall then ConfigureDiscoveryFirewall(False);
 if CurUninstallStep = usUninstall then
   begin
     StopAgent;

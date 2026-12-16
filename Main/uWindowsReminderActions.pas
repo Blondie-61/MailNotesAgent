@@ -28,7 +28,9 @@ begin
   TDirectory.CreateDirectory(FileName);FileName:=TPath.Combine(FileName,ApplicationName+'.lnk');
  finally CoTaskMemFree(Path);end;
  OleCheck(CoCreateInstance(CLSID_ShellLink,nil,CLSCTX_INPROC_SERVER,IShellLink,Link));
- if TFile.Exists(FileName) then (Link as IPersistFile).Load(PWideChar(FileName),0);
+ // Updating IPropertyStore requires a writable shell-link load.
+ // STGM_READ (0) lets first creation work but fails on every later start.
+ if TFile.Exists(FileName) then OleCheck((Link as IPersistFile).Load(PWideChar(FileName),STGM_READWRITE));
  OleCheck(Link.SetPath(PChar(ParamStr(0))));OleCheck(Link.SetWorkingDirectory(PChar(ExtractFilePath(ParamStr(0)))));
  Store:=Link as Winapi.PropSys.IPropertyStore;ZeroMemory(@Value,SizeOf(Value));OleCheck(InitPropVariantFromString(PWideChar(ApplicationID),Value));
  try OleCheck(Store.SetValue(PKEY_AppUserModel_ID,Value));finally PropVariantClear(Value);end;
