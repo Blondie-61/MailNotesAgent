@@ -156,6 +156,10 @@ begin
         else if C[1]='N' then begin
           RevealNative(ID);if FWindows.TryGetValue(ID,Window) then Window.DrawAttention;
         end
+        else if C[1]='X' then begin
+          var Separator := ID.IndexOf(':');
+          if Separator > 0 then Hide(ID.Substring(0, Separator), ID.Substring(Separator + 1));
+        end
         else if C[1]='O' then RevealNative(ID)
         else if C[1]='R' then OpenNative(ID,True,False)
         else if C[1]='C' then begin var P:=ID.IndexOf(':');if P<2 then raise Exception.Create(RSStickyWindowsUngueltigesFensterkommando);CollapseNative(ID.Substring(P+1),ID[1]='1',StrToInt(ID.Substring(1,P-1)));end
@@ -189,6 +193,10 @@ begin
     FWindows.Add(ID, W);
     if ID <> 'manager' then begin
       var StickyID := ID;
+      W.OnDiscard := procedure(SessionToken: string)
+        begin
+          if SessionToken <> '' then Enqueue('X' + StickyID + ':' + SessionToken);
+        end;
       W.AddFileLinks := function(const Paths: TArray<string>): Integer
         begin Result := FStore.AddFileLinks(StickyID, Paths, TAppInfo.PlatformName); end;
     end;

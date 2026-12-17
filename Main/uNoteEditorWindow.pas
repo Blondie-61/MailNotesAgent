@@ -37,6 +37,8 @@ type
     procedure dragEditor;cdecl;
     procedure showEditor;cdecl;
     procedure closeEditor;cdecl;
+    [MethodName('userContentController:didReceiveScriptMessage:')]
+    procedure receiveEditorMessage(controller: WKUserContentController; message: WKScriptMessage); cdecl;
     function draggingEntered(sender:Pointer):NSUInteger;cdecl;
     function draggingUpdated(sender:Pointer):NSUInteger;cdecl;
     function prepareForDragOperation(sender:Pointer):Boolean;cdecl;
@@ -57,7 +59,7 @@ type
   TMailNotesWebEditActions = class(TOCGenericImport<WKWebViewClass, IMailNotesWebEditActions>) end;
 
   TMacNoteEditor=class(TOCLocal,NSWindowDelegate,WKNavigationDelegate)
-  private FOwner:TNoteEditorWindow;FWindow:NSWindow;FBorderlessEnabled:Boolean;FOriginalCollectionBehavior:NativeUInt;FLastMouseDown:NSEvent;FEventMonitor:Pointer;FHiddenTitlebar:NSView;{$IF Defined(MAILNOTES_STICKY_TEST)}FTestingMouse:Boolean;{$ENDIF}FWeb:WKWebView;FPreviewFile:string;FShown:Boolean;
+  private FOwner:TNoteEditorWindow;FWindow:NSWindow;FBorderlessEnabled:Boolean;FOriginalCollectionBehavior:NativeUInt;FLastMouseDown:NSEvent;FEventMonitor:Pointer;FHiddenTitlebar:NSView;{$IF Defined(MAILNOTES_STICKY_TEST)}FTestingMouse:Boolean;{$ENDIF}FWeb:WKWebView;FPreviewFile:string;FShown:Boolean;FScriptController:WKUserContentController;
     function CaptureMouseDown(event:NSEvent):NSEvent;
     procedure SnapshotTaken(Image:Pointer;Error:NSError);
   protected function GetObjectiveCClass:PTypeInfo;override;
@@ -73,6 +75,8 @@ type
     procedure dragEditor;cdecl;
     procedure showEditor;cdecl;
     procedure closeEditor;cdecl;
+    [MethodName('userContentController:didReceiveScriptMessage:')]
+    procedure receiveEditorMessage(controller: WKUserContentController; message: WKScriptMessage); cdecl;
     function draggingEntered(sender:Pointer):NSUInteger;cdecl;
     function draggingUpdated(sender:Pointer):NSUInteger;cdecl;
     function prepareForDragOperation(sender:Pointer):Boolean;cdecl;
@@ -109,6 +113,7 @@ type
     FSession:TNoteEditorSession;
     FOpacity:Integer;FGhost:Boolean;
     FAddFileLinks: TAddStickyFileLinks;
+    FOnDiscard: TProc<string>;
     FDesktopNote,FBorderless,FCollapsed,FApplyBounds,FContextVisible,FWantsFocus,FBlockActivation,FContextAttached:Boolean;
 {$IF Defined(MSWINDOWS)}
     FHandle:HWND;FForm:TForm;FWeb:TEdgeBrowser;FLoadedURL:string;
@@ -155,6 +160,8 @@ type
     property AddFileLinks: TAddStickyFileLinks read FAddFileLinks write FAddFileLinks;
     procedure PickFileLinks;
     procedure DeliverImage(const MediaType:string;const Data:TBytes;const Name:string);
+    property OnDiscard: TProc<string> read FOnDiscard write FOnDiscard;
+    function HandleDiscardNavigation(const URL: string): Boolean;
     function AllowNavigation(const URL:string):Boolean;
     procedure OpenExternal(const URL:string);
   end;
@@ -558,6 +565,12 @@ begin
   if (Panel.runModal=1) and (Panel.URL<>nil) then AcceptFiles([NSStrToStr(Panel.URL.path)]);
 {$ENDIF}
 end;
+function TNoteEditorWindow.HandleDiscardNavigation(const URL: string): Boolean;
+begin
+  Result := URL = 'about:blank#mailnotes-discard';
+  if Result and Assigned(FOnDiscard) then
+    FOnDiscard(FSession.Snapshot.Token);
+end;
 function TNoteEditorWindow.AllowNavigation(const URL:string):Boolean;
 begin Result:=(URL='about:blank') or SameText(URL.Split(['#'])[0],FSession.Snapshot.URL);end;
 procedure TNoteEditorWindow.OpenExternal(const URL:string);
@@ -686,7 +699,7 @@ procedure TNoteEditorWindow.Navigating(Sender:TCustomEdgeBrowser;Args:TNavigatio
 var URI:PWideChar;
 begin
   URI:=nil;Args.ArgsInterface.Get_uri(URI);
-  try if not AllowNavigation(string(URI)) then begin Args.ArgsInterface.Set_Cancel(1);OpenExternal(string(URI));end;
+  try if not AllowNavigation(string(URI)) then begin Args.ArgsInterface.Set_Cancel(1);if not HandleDiscardNavigation(string(URI)) then OpenExternal(string(URI));end;
   finally CoTaskMemFree(URI);end;
   AttachDropTargets;
 end;
@@ -795,8 +808,10 @@ constructor TMacNoteEditor.Create(Owner:TNoteEditorWindow);
 var Config:WKWebViewConfiguration;Types:NSArray;IDs:array[0..3]of Pointer;Frame:CGRect;
 begin
   FOwner:=Owner;inherited Create;Config:=TWKWebViewConfiguration.Create;
+  FScriptController := Config.userContentController;
   Frame:=CGRectMake(0,0,420,448);UpdateObjectID(WKWebView(Super).initWithFrame(Frame,Config));Config.release;
   FWeb:=TWKWebView.Wrap(GetObjectID);FWeb.setNavigationDelegate(GetObjectID);
+  FScriptController.addScriptMessageHandler(GetObjectID, StrToNSStr('mailnotesDiscard'));
   FWeb.setAutoresizingMask(NSViewWidthSizable or NSViewHeightSizable);
   FWindow:=TNSWindow.Wrap(TNSWindow.Alloc.initWithContentRect(MakeNSRect(0,0,420,448),NSTitledWindowMask or NSClosableWindowMask or NSMiniaturizableWindowMask or NSResizableWindowMask,NSBackingStoreBuffered,False));
   FOriginalCollectionBehavior:=FWindow.collectionBehavior;FWindow.setTabbingMode(NSWindowTabbingModeDisallowed);FWindow.setReleasedWhenClosed(False);FWindow.setDelegate(Self);FWindow.setContentView(FWeb);FWindow.setMinSize(MakeNSRect(0,0,300,240).size);
@@ -804,8 +819,18 @@ begin
   IDs[1]:=(StrToNSStr('public.png') as ILocalObject).GetObjectID;IDs[2]:=(StrToNSStr('public.jpeg') as ILocalObject).GetObjectID;IDs[3]:=(StrToNSStr('public.tiff') as ILocalObject).GetObjectID;
   Types:=TNSArray.Wrap(TNSArray.OCClass.arrayWithObjects(@IDs[0],4));FWeb.registerForDraggedTypes(Types);
 end;
+procedure TMacNoteEditor.receiveEditorMessage(controller: WKUserContentController; message: WKScriptMessage);
+begin
+  if (message <> nil) and (message.frameInfo <> nil) and message.frameInfo.isMainFrame then
+    FOwner.HandleDiscardNavigation('about:blank#mailnotes-discard');
+end;
 destructor TMacNoteEditor.Destroy;
-begin if FEventMonitor<>nil then begin TNSEvent.OCClass.removeMonitor(FEventMonitor);FEventMonitor:=nil;end;if FWeb<>nil then begin FWeb.setNavigationDelegate(nil);FWeb.unregisterDraggedTypes;end;if FWindow<>nil then begin FWindow.setDelegate(nil);FWindow.orderOut(nil);if FLastMouseDown<>nil then begin FLastMouseDown.release;FLastMouseDown:=nil;end;FWindow.release;end;if FHiddenTitlebar<>nil then FHiddenTitlebar.release;inherited;end;
+begin
+  if FScriptController <> nil then begin
+    FScriptController.removeScriptMessageHandlerForName(StrToNSStr('mailnotesDiscard'));
+    FScriptController := nil;
+  end;
+  if FEventMonitor<>nil then begin TNSEvent.OCClass.removeMonitor(FEventMonitor);FEventMonitor:=nil;end;if FWeb<>nil then begin FWeb.setNavigationDelegate(nil);FWeb.unregisterDraggedTypes;end;if FWindow<>nil then begin FWindow.setDelegate(nil);FWindow.orderOut(nil);if FLastMouseDown<>nil then begin FLastMouseDown.release;FLastMouseDown:=nil;end;FWindow.release;end;if FHiddenTitlebar<>nil then FHiddenTitlebar.release;inherited;end;
 function TMacNoteEditor.PasteImage(Board:NSPasteboard):Boolean;
 var Data:NSData;Bitmap:NSBitmapImageRep;Bytes:TBytes;Media:string;
 begin
@@ -937,7 +962,7 @@ procedure TMacNoteEditor.windowDidExitFullScreen(notification:NSNotification);be
 procedure TMacNoteEditor.windowDidChangeBackingProperties(notification:NSNotification);begin end;
 procedure TMacNoteEditor.webViewDecidePolicyForNavigationActionDecisionHandler(webView:WKWebView;decidePolicyForNavigationAction:WKNavigationAction;decisionHandler:Pointer);
 var URL:string;
-begin URL:=NSStrToStr(decidePolicyForNavigationAction.request.URL.absoluteString);if FOwner.AllowNavigation(URL) then Decision(decisionHandler,1) else begin Decision(decisionHandler,0);FOwner.OpenExternal(URL);end;end;
+begin URL:=NSStrToStr(decidePolicyForNavigationAction.request.URL.absoluteString);if FOwner.AllowNavigation(URL) then Decision(decisionHandler,1) else begin Decision(decisionHandler,0);if not FOwner.HandleDiscardNavigation(URL) then FOwner.OpenExternal(URL);end;end;
 procedure TMacNoteEditor.webViewDecidePolicyForNavigationResponseDecisionHandler(webView:WKWebView;decidePolicyForNavigationResponse:WKNavigationResponse;decisionHandler:Pointer);
 begin Decision(decisionHandler,1);end;
 procedure TMacNoteEditor.webViewDidStartProvisionalNavigation(webView:WKWebView;didStartProvisionalNavigation:WKNavigation);begin end;
