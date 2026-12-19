@@ -34,6 +34,10 @@
       "sha256": "c78a578f16d488e3a9d8c675fcf27173daa1b9754db0fbd0f36df2b42b1f55c6"
     },
     {
+      "path": "c774f612fff44a1df1d3.css",
+      "sha256": "a9fbf9ceb618b2ef6f079836757dbcd5eda61fc18c35faaa4b46ff5022f22b73"
+    },
+    {
       "path": "commands.html",
       "sha256": "fe26a59ffb1d4e73a4e4896aefed714b8dd50015532e44938738136a33b3661f"
     },
@@ -51,15 +55,11 @@
     },
     {
       "path": "editor.html",
-      "sha256": "eef47bfc8543930cbf9ffdad30a26256eb6ce670251a90bd6c7ac919318d95e5"
-    },
-    {
-      "path": "fb64737baa549fa1a574.css",
-      "sha256": "b586a6aac35ffd1dcaf0336cda4f708b7a9307471c22a0b5d6656cada956716a"
+      "sha256": "5c3d61ada38c302a2cd63fe3b78882d1092437ce5c12ac76b4747ae737ca5e84"
     },
     {
       "path": "manifest.xml",
-      "sha256": "4cc0cb09d673a810af0c63c11a7e12acb3617b3df4f4a93fe5028352dfca7238"
+      "sha256": "f02e28422d382bfa389db085d35de7a895325e71180c0dfac346897438d9a6e4"
     },
     {
       "path": "polyfill.js",
@@ -71,16 +71,16 @@
     },
     {
       "path": "sticky-manager.js",
-      "sha256": "8b1dab3687b83a1f5f2fb4b2bc4d163d4b2f7a89db550999272ac6d621e28cae"
+      "sha256": "5e70ad57d99aa6ccf2c342559f1a72370f3a0f43832403c652a60b5c0e3f49d0"
     },
     {
       "path": "taskpane.html",
-      "sha256": "0c5c8c1df5f27559f6d83479bbb5cb35f214b35ddc821f4d867b4bf7d69811dc"
+      "sha256": "01b192bccc97188ec265df17821086caa59836788b891dbee1933b794ab3d3f1"
     },
     {
       "path": "taskpane.js",
-      "sha256": "28a542a91a33479234938fa6652c1293757b93f126cc6685dc861e8847c036d2"
+      "sha256": "cffb424d8551025c5ac14a2997a6aed4cb6ad11fd44f44f4d06d1a6fbcf083a9"
     }
   ],
-  "buildId": "0b042c7648150b99eb84877066850b74485dd93a2a52e87a9ef3546f7ba1b159"
+  "buildId": "262da8018cf5bb0378ad27ac36971ba352c952744835f55cf9d6e0dadcb069e1"
 }
