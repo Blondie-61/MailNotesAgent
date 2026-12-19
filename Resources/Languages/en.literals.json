@@ -68,5 +68,6 @@
   "Erinnerung öffnen": "Open reminder",
   "Notiz konnte nicht geöffnet werden.": "The note could not be opened.",
   "Ungültiger Benachrichtigungsaufruf.": "Invalid notification request.",
-  "Die Notiz ist gesperrt. Bitte zuerst entsperren.": "This note is locked. Please unlock it first."
+  "Die Notiz ist gesperrt. Bitte zuerst entsperren.": "This note is locked. Please unlock it first.",
+  "Einstellungen …": "Settings …"
 }

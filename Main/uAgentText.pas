@@ -852,7 +852,7 @@ const
     'Desktopnotitie ‘%s’ ontvangen van ‘%s’.',
     'Onbekend apparaat'
   );
-  ExtraGerman:array[0..69] of string = (
+  ExtraGerman:array[0..70] of string = (
     'Verwalten ...',
     'Backup-Ziel für MailNotes auswählen',
     'Microsoft Graph hat keine Mailadresse für das angemeldete Konto geliefert.',
@@ -922,9 +922,10 @@ const
     'Erinnerung öffnen',
     'Notiz konnte nicht geöffnet werden.',
     'Ungültiger Benachrichtigungsaufruf.',
-    'Die Notiz ist gesperrt. Bitte zuerst entsperren.'
+    'Die Notiz ist gesperrt. Bitte zuerst entsperren.',
+    'Einstellungen …'
   );
-  ExtraEnglish:array[0..69] of string = (
+  ExtraEnglish:array[0..70] of string = (
     'Manage …',
     'Choose a backup destination for MailNotes',
     'Microsoft Graph returned no email address for the signed-in account.',
@@ -994,9 +995,10 @@ const
     'Open reminder',
     'The note could not be opened.',
     'Invalid notification request.',
-    'This note is locked. Please unlock it first.'
+    'This note is locked. Please unlock it first.',
+    'Settings …'
   );
-  ExtraDutch:array[0..69] of string = (
+  ExtraDutch:array[0..70] of string = (
     'Beheren …',
     'Kies een back-uplocatie voor MailNotes',
     'Microsoft Graph heeft geen e-mailadres voor het aangemelde account teruggegeven.',
@@ -1066,7 +1068,8 @@ const
     'Herinnering openen',
     'De notitie kon niet worden geopend.',
     'Ongeldige meldingsaanvraag.',
-    'Deze notitie is vergrendeld. Ontgrendel deze eerst.'
+    'Deze notitie is vergrendeld. Ontgrendel deze eerst.',
+    'Instellingen …'
   );
 function AgentText(const Source:string):string;
 begin

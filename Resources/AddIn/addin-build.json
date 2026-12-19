@@ -2,10 +2,6 @@
   "version": 1,
   "files": [
     {
-      "path": "08985f92a42d13c15d02.css",
-      "sha256": "d9dc5cf41f94f70c11782970d92fd0d84f8fd9481a35c747ce8757d4b5609e58"
-    },
-    {
       "path": "assets/icon-128.png",
       "sha256": "f6136a5db3669efdef1a8f5044fd4b68be7f5b47b48df388b453b3d650c91feb"
     },
@@ -38,10 +34,6 @@
       "sha256": "c78a578f16d488e3a9d8c675fcf27173daa1b9754db0fbd0f36df2b42b1f55c6"
     },
     {
-      "path": "cb760e22491f0d58359d.css",
-      "sha256": "0d1c2851e85ae06223f1fd5371b2f04022763599f32b61dd2107f1ad85d6b472"
-    },
-    {
       "path": "commands.html",
       "sha256": "fe26a59ffb1d4e73a4e4896aefed714b8dd50015532e44938738136a33b3661f"
     },
@@ -50,16 +42,24 @@
       "sha256": "77ddd9f3bdd27b97747c50b66594b1ac3d1091aed43ae29363015ec6fcd33b9f"
     },
     {
+      "path": "d3e25aac00c418af54c3.css",
+      "sha256": "a41aba167f9593b0b2823b719b7219a3317aa3f67e03ffd84cff536a8116a700"
+    },
+    {
       "path": "d7c512dacb914ef179d7.css",
       "sha256": "ceaae4d70eead1f139101fb1d26c975a20889b3b9c6bf4b34001d2b9d9929267"
     },
     {
       "path": "editor.html",
-      "sha256": "9ad719198b99d2e93983459884a0411cf9aca884b954c83be0d2681b3a7b7889"
+      "sha256": "eef47bfc8543930cbf9ffdad30a26256eb6ce670251a90bd6c7ac919318d95e5"
+    },
+    {
+      "path": "fb64737baa549fa1a574.css",
+      "sha256": "b586a6aac35ffd1dcaf0336cda4f708b7a9307471c22a0b5d6656cada956716a"
     },
     {
       "path": "manifest.xml",
-      "sha256": "2d6a111829e88d322182c33617decc5fd0c47b79c3a90ed04c0049527497192a"
+      "sha256": "4cc0cb09d673a810af0c63c11a7e12acb3617b3df4f4a93fe5028352dfca7238"
     },
     {
       "path": "polyfill.js",
@@ -67,20 +67,20 @@
     },
     {
       "path": "sticky-manager.html",
-      "sha256": "356f299df10e17de8bae2401320bd84d2df8073e48d5aa9c57d9335ae2938f8c"
+      "sha256": "fa266b92c255efb2250561b83af20382037dd2b15cf92ba6536ddc8bee5b7fc4"
     },
     {
       "path": "sticky-manager.js",
-      "sha256": "8b55b83c348da335704ac1fed077c090d54259ab3ce2d0ad6d1e50e29ba20190"
+      "sha256": "8b1dab3687b83a1f5f2fb4b2bc4d163d4b2f7a89db550999272ac6d621e28cae"
     },
     {
       "path": "taskpane.html",
-      "sha256": "05b9e31fe62e34e6f2741bab7482ce9f5d21d4eecd6cfd411ed03968e829979d"
+      "sha256": "0c5c8c1df5f27559f6d83479bbb5cb35f214b35ddc821f4d867b4bf7d69811dc"
     },
     {
       "path": "taskpane.js",
-      "sha256": "aa445565572d3e5b1ce253e97bb34a448ca6e78fc3e868148843f8bf5a49f3ef"
+      "sha256": "28a542a91a33479234938fa6652c1293757b93f126cc6685dc861e8847c036d2"
     }
   ],
-  "buildId": "cb89afec7980a1ad6664b7d44fc14733cdb302eafe9ff7be9b47591cbe9966f0"
+  "buildId": "0b042c7648150b99eb84877066850b74485dd93a2a52e87a9ef3546f7ba1b159"
 }

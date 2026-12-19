@@ -35,6 +35,7 @@ type
     ['{B461B6E4-B0A8-47D2-A8DC-536494CEAA3D}']
     procedure showAgentInfo; cdecl;
     procedure showStickyNotes; cdecl;
+    procedure showStickyToolbarSettings; cdecl;
     procedure newStickyNote; cdecl;
     procedure showStickyNote(sender:Pointer); cdecl;
     procedure askDeleteStickyNote(sender: Pointer); cdecl;
@@ -71,6 +72,7 @@ type
     constructor Create(const AOwner: TTrayIcon);
     procedure showAgentInfo; cdecl;
     procedure showStickyNotes; cdecl;
+    procedure showStickyToolbarSettings; cdecl;
     procedure newStickyNote; cdecl;
     procedure showStickyNote(sender:Pointer); cdecl;
     procedure askDeleteStickyNote(sender: Pointer); cdecl;
@@ -296,6 +298,7 @@ end;
 const MENU_STICKY_NOTES = 1038;
 {$IFDEF MSWINDOWS}
 const MENU_NEW_STICKY_NOTE = 1040;
+const MENU_STICKY_SETTINGS = 1042;
 const MENU_DELETE_STICKY_FIRST = 35000;
 {$ENDIF}
 
@@ -395,6 +398,7 @@ begin
   if DeleteMenuItems <> 0 then
     AppendMenu(FStickyMenu, MF_POPUP, NativeUInt(DeleteMenuItems), PChar(RSDeleteMenu));
   AppendMenu(FStickyMenu, MF_STRING, MENU_STICKY_NOTES, PChar(AgentText('Verwalten ...')));
+  AppendMenu(FStickyMenu, MF_STRING, MENU_STICKY_SETTINGS, PChar(AgentText('Einstellungen …')));
 {$ELSE}
   FStickyMenu.addItem(TNSMenuItem.Wrap(TNSMenuItem.OCClass.separatorItem));
   if DeleteMenuItems <> nil then begin
@@ -405,6 +409,8 @@ begin
     DeleteMenuItems.release;
   end;
   Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr(AgentText('Verwalten ...')),sel_getUid('showStickyNotes'),StrToNSStr('')));
+  Item.setTarget(FMenuHandler.GetObjectID);FStickyMenu.addItem(Item);Item.release;
+  Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr(AgentText('Einstellungen …')),sel_getUid('showStickyToolbarSettings'),StrToNSStr('')));
   Item.setTarget(FMenuHandler.GetObjectID);FStickyMenu.addItem(Item);Item.release;
 {$ENDIF}
 end;
@@ -1057,6 +1063,8 @@ begin
       end;
     MENU_STICKY_NOTES:
       FHttpServer.OpenStickyManager;
+    MENU_STICKY_SETTINGS:
+      FHttpServer.OpenStickyToolbarSettings;
     MENU_SHOW_STATUS:
       ShowStatusDialog;
 
@@ -1929,6 +1937,11 @@ end;
 
 procedure TMacMenuHandler.showStickyNotes;
 begin if (FOwner<>nil) and (FOwner.FHttpServer<>nil) then FOwner.FHttpServer.OpenStickyManager;end;
+
+procedure TMacMenuHandler.showStickyToolbarSettings;
+begin
+  if (FOwner<>nil) and (FOwner.FHttpServer<>nil) then FOwner.FHttpServer.OpenStickyToolbarSettings;
+end;
 
 procedure TMacMenuHandler.newStickyNote;
 begin

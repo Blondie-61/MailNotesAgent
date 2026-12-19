@@ -29,7 +29,7 @@ type
 {$ENDIF}
     procedure Enqueue(const Command:string);
     procedure RevealNative(const ID:string);
-    procedure OpenNative(const ID:string;StoredBounds:Boolean=False;Activate:Boolean=True);
+    procedure OpenNative(const ID:string;StoredBounds:Boolean=False;Activate:Boolean=True;ToolbarSettings:Boolean=False);
     procedure PopupNative(const ID:string;Expanded:Boolean);
     procedure CollapseNative(const ID:string;Collapsed:Boolean;Height:Integer);
   public
@@ -50,6 +50,7 @@ type
     procedure EndBackupRestore(Reload:Boolean);
     procedure Restore;
     procedure Open(const ID:string);
+    procedure OpenToolbarSettings;
     procedure ShowReceived(const ID:string);
     procedure OpenNewNote;
     procedure Toggle(const ID:string);
@@ -160,6 +161,7 @@ begin
           var Separator := ID.IndexOf(':');
           if Separator > 0 then Hide(ID.Substring(0, Separator), ID.Substring(Separator + 1));
         end
+        else if C[1]='J' then OpenNative('manager', False, True, True)
         else if C[1]='O' then RevealNative(ID)
         else if C[1]='R' then OpenNative(ID,True,False)
         else if C[1]='C' then begin var P:=ID.IndexOf(':');if P<2 then raise Exception.Create(RSStickyWindowsUngueltigesFensterkommando);CollapseNative(ID.Substring(P+1),ID[1]='1',StrToInt(ID.Substring(1,P-1)));end
@@ -180,7 +182,7 @@ begin
   end;
   OpenNative(ID);
 end;
-procedure TStickyWindows.OpenNative(const ID:string;StoredBounds:Boolean;Activate:Boolean);
+procedure TStickyWindows.OpenNative(const ID:string;StoredBounds:Boolean;Activate:Boolean;ToolbarSettings:Boolean);
 var W:TNoteEditorWindow;D:TJSONObject;Token:string;
 begin
 {$IFDEF MSWINDOWS}
@@ -203,7 +205,9 @@ begin
   end;
   if ID='manager' then begin
     Token:=W.Session.BeginEdit('sticky-manager',RSStickyNotes,FBaseURL,1,0);
-    W.Session.SetViewURL(FBaseURL+'sticky-manager.html?token='+TNetEncoding.URL.Encode(Token));
+    var ManagerURL := FBaseURL+'sticky-manager.html?token='+TNetEncoding.URL.Encode(Token);
+    if ToolbarSettings then ManagerURL := ManagerURL + '&settings=toolbar';
+    W.Session.SetViewURL(ManagerURL);
     W.ConfigureDesktop(100,100,620,560,False,False);
     W.MoveToCurrentSpace;
   end else begin
@@ -317,6 +321,10 @@ begin
       end;
     finally TMonitor.Exit(FLock);end;
   end;
+end;
+procedure TStickyWindows.OpenToolbarSettings;
+begin
+  Enqueue('J');
 end;
 procedure TStickyWindows.Open(const ID:string);
 begin if ID<>'manager' then FStore.Options(ID,'',-1,1,-1,0);Enqueue('O'+ID);end;

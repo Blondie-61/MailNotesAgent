@@ -23,7 +23,7 @@ type
     function CreateBlank: string;
     function SetLocked(const ID:string;Locked:Boolean;ExpectedRevision:Int64):Int64;
     procedure AutoLock(const ID:string);
-    function Rename(const ID, NewTitle: string): string;
+    function Rename(const ID, NewTitle: string; const Markup: string = ''): string;
     function CopyNote(Note:TNote;const Images:TArray<TNoteImage>;const Color:string;const FileLinks:TArray<TNoteFileLink>=nil):string;
     function Get(const ID:string):TJSONObject;
     function List:TJSONArray;
@@ -315,21 +315,23 @@ begin
   end;
 end;
 
-function TStickyNotes.Rename(const ID, NewTitle: string): string;
+function TStickyNotes.Rename(const ID, NewTitle, Markup: string): string;
 var Doc: TJSONObject;
 begin
-  if TRegEx.IsMatch(NewTitle, '[\x00-\x1F\x7F\x85\x{2028}\x{2029}]') then
+  if TRegEx.IsMatch(NewTitle, '[\x00-\x1F\x7F\x85\x{2028}\x{2029}]') or
+     TRegEx.IsMatch(Markup, '[\x00-\x1F\x7F\x85\x{2028}\x{2029}]') then
     raise Exception.Create(RSStickyNotesDerTitelMussEinzeiligSein);
   Result := Trim(NewTitle);
-  if (Result = '') or (Length(Result) > 200) then
+  if (Result = '') or (Length(Result) > 200) or (Length(Markup) > 200) then
     raise Exception.Create(RSStickyNotesBitteEinenTitelMit1Bis);
   TMonitor.Enter(FLock);
   try
     Doc := ReadDocument(ID);
     try
-      if Doc.GetValue<string>('title') = Result then Exit;
+      if (Doc.GetValue<string>('title') = Result) and (Doc.GetValue<string>('titleMarkup','') = Markup) then Exit;
       RequireUnlocked(Doc);
       SetValue(Doc, 'title', TJSONString.Create(Result));
+      SetValue(Doc, 'titleMarkup', TJSONString.Create(Markup));
       SetValue(Doc, 'modifiedUtc', TJSONString.Create(Stamp));
       WriteDocument(ID, Doc);Inc(FBacklinksRevision);
     finally

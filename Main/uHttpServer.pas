@@ -145,6 +145,7 @@ type
 
     procedure SetStickyReminderNotifier(const Notify:TProc<Integer>);
     procedure OpenStickyManager;
+    procedure OpenStickyToolbarSettings;
     procedure OpenNewStickyNote;
     procedure DeleteStickyNote(const ID: string);
     function StickyNotesList:TJSONArray;
@@ -1325,6 +1326,10 @@ procedure THttpServer.ToggleStickyNote(const ID:string);
 begin FStickyWindows.Toggle(ID);end;
 procedure THttpServer.OpenStickyManager;
 begin FStickyWindows.Open('manager');end;
+procedure THttpServer.OpenStickyToolbarSettings;
+begin
+  FStickyWindows.OpenToolbarSettings;
+end;
 procedure THttpServer.OpenNewStickyNote;
 begin
   FStickyWindows.OpenNewNote;
@@ -1471,8 +1476,9 @@ begin
       end;
       if SameText(Path, '/sticky/title') and SameText(ARequestInfo.Command, 'POST') then begin
         if ID = 'manager' then raise EStickyConflict.Create(RSHttpServerUngultigeHaftnotiz);
-        var Title := FStickyWindows.Store.Rename(ID, P('title'));
-        Response := TJSONObject.Create.AddPair('title', Title);
+        var Markup := P('titleMarkup');
+        var Title := FStickyWindows.Store.Rename(ID, P('title'), Markup);
+        Response := TJSONObject.Create.AddPair('title', Title).AddPair('titleMarkup', Markup);
         SendJson(AResponseInfo, Response.ToJSON);
         Exit;
       end;
@@ -1561,7 +1567,7 @@ begin
         Response:=TJSONObject.Create.AddPair('state',S.State).AddPair('ready',TJSONBool.Create(S.Ready)).AddPair('closeRequested',TJSONBool.Create(S.CloseRequested))
           .AddPair('closeRevision',TJSONNumber.Create(S.CloseRevision)).AddPair('filesRevision',TJSONNumber.Create(S.FilesRevision)).AddPair('feedback',S.Feedback).AddPair('color',Doc.GetValue<string>('color'))
           .AddPair('supportsAppearance',TJSONBool.Create(True)).AddPair('opacity',TJSONNumber.Create(Doc.GetValue<Integer>('opacity',100))).AddPair('ghost',TJSONBool.Create(Doc.GetValue<Boolean>('ghost',False))).AddPair('supportsNativeImages',TJSONBool.Create(True)).AddPair('supportsPolicies',TJSONBool.Create(True)).AddPair('supportsPopup',TJSONBool.Create(True)).AddPair('popupExpanded',TJSONBool.Create(FStickyWindows.PopupExpanded(ID))).AddPair('windowWidth',TJSONNumber.Create(S.WindowWidth)).AddPair('windowHeight',TJSONNumber.Create(S.WindowHeight)).AddPair('policy',FStickyWindows.Store.Policy(ID)).AddPair('supportsCollapse',TJSONBool.Create(True)).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('borderless',TJSONBool.Create(True)).AddPair('topmost',TJSONBool.Create(Doc.GetValue<Boolean>('topmost'))).AddPair('sourceMailId',Doc.GetValue<string>('sourceMailId'))
-          .AddPair('supportsToolbarPreference',TJSONBool.Create(True)).AddPair('toolsPinned',TJSONBool.Create(Doc.GetValue<Boolean>('toolsPinned',False))).AddPair('supportsDeleteEffect',TJSONBool.Create(True)).AddPair('deleteEffect',TJSONBool.Create(FStickyWindows.DeleteEffectActive(ID))).AddPair('attentionRevision',TJSONNumber.Create(S.AttentionRevision))
+          .AddPair('supportsToolbarPreference',TJSONBool.Create(True)).AddPair('toolsPinned',TJSONBool.Create(Doc.GetValue<Boolean>('toolsPinned',True))).AddPair('supportsDeleteEffect',TJSONBool.Create(True)).AddPair('deleteEffect',TJSONBool.Create(FStickyWindows.DeleteEffectActive(ID))).AddPair('attentionRevision',TJSONNumber.Create(S.AttentionRevision))
           .AddPair('isLocked',TJSONBool.Create(Doc.GetValue<Boolean>('isLocked',False))).AddPair('modifiedAt',Doc.GetValue<string>('modifiedUtc',''))
           .AddPair('identity',TJSONObject.Create.AddPair('mailNotesId',ID).AddPair('messageId','sticky:'+ID).AddPair('itemId','').AddPair('conversationId','')
             .AddPair('subject',Doc.GetValue<string>('title')).AddPair('senderName','').AddPair('senderAddress','').AddPair('mailDate',Doc.GetValue<string>('createdUtc')).AddPair('mailboxAddress',Doc.GetValue<string>('sourceMailbox')));
@@ -1569,6 +1575,8 @@ begin
         Response.AddPair('supportsNoteLinks', TJSONBool.Create(True));
         Response.AddPair('supportsExchange', TJSONBool.Create(FExchange<>nil));
         Response.AddPair('supportsTitleEditing', TJSONBool.Create(True));
+        Response.AddPair('supportsTitleMarkup', TJSONBool.Create(True));
+        Response.AddPair('titleMarkup', Doc.GetValue<string>('titleMarkup',''));
         Response.AddPair('supportsFileLinkPicker', TJSONBool.Create(True));
         SendJson(AResponseInfo,Response.ToJSON);Exit;
       end;
