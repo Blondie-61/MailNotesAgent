@@ -29,9 +29,10 @@ type
 {$ENDIF}
     procedure Enqueue(const Command:string);
     procedure RevealNative(const ID:string);
+    procedure ResetPlacementNative(const ID:string);
     procedure OpenNative(const ID:string;StoredBounds:Boolean=False;Activate:Boolean=True;ToolbarSettings:Boolean=False);
     procedure PopupNative(const ID:string;Expanded:Boolean);
-    procedure CollapseNative(const ID:string;Collapsed:Boolean;Height:Integer);
+    procedure CollapseNative(const ID:string;Collapsed:Boolean;Height,CompactView:Integer);
   public
     constructor Create(const Root,BaseURL:string);
     destructor Destroy;override;
@@ -50,6 +51,7 @@ type
     procedure EndBackupRestore(Reload:Boolean);
     procedure Restore;
     procedure Open(const ID:string);
+    procedure ResetPlacement(const ID:string);
     procedure OpenToolbarSettings;
     procedure ShowReceived(const ID:string);
     procedure OpenNewNote;
@@ -67,7 +69,7 @@ type
     procedure Drag(const ID:string);
     procedure Popup(const ID,Token:string;Expanded:Boolean);
     function PopupExpanded(const ID:string):Boolean;
-    procedure Collapse(const ID,Token:string;Collapsed:Boolean;Height:Integer);
+    procedure Collapse(const ID,Token:string;Collapsed:Boolean;Height:Integer;CompactView:Integer=0);
     procedure FlushLayout(const ID:string);
     procedure Ready(const ID,Token:string);
     procedure QueueMail(const ID:string;const URL:string='');
@@ -163,8 +165,13 @@ begin
         end
         else if C[1]='J' then OpenNative('manager', False, True, True)
         else if C[1]='O' then RevealNative(ID)
+        else if C[1]='Z' then ResetPlacementNative(ID)
         else if C[1]='R' then OpenNative(ID,True,False)
-        else if C[1]='C' then begin var P:=ID.IndexOf(':');if P<2 then raise Exception.Create(RSStickyWindowsUngueltigesFensterkommando);CollapseNative(ID.Substring(P+1),ID[1]='1',StrToInt(ID.Substring(1,P-1)));end
+        else if C[1]='C' then begin
+          var P:=ID.IndexOf(':');
+          if P<3 then raise Exception.Create(RSStickyWindowsUngueltigesFensterkommando);
+          CollapseNative(ID.Substring(P+1),ID[1]='1',StrToInt(ID.Substring(2,P-2)),StrToInt(ID[2]));
+        end
         else if C[1]='V' then PopupNative(ID.Substring(1),ID[1]='1')
         else if C[1]='P' then FContext.RequestAccess
         else if (C[1]='E') or (C[1]='e') then begin if FWindows.TryGetValue(ID,Window) then Window.PrepareDeleteEffect(C[1]='E');end
@@ -182,6 +189,18 @@ begin
   end;
   OpenNative(ID);
 end;
+procedure TStickyWindows.ResetPlacementNative(const ID:string);
+var Manager:TNoteEditorWindow; X,Y,Width,Height:Integer;
+begin
+  PopupNative(ID,False);
+  FlushLayout(ID);
+  X:=0;Y:=0;Width:=0;Height:=0;
+  if FWindows.TryGetValue('manager',Manager) then Manager.DesktopWorkArea(X,Y,Width,Height);
+  FStore.ResetPlacement(ID,X,Y,Width,Height);
+  FManualReveals.AddOrSetValue(ID,True);
+  OpenNative(ID,True);
+end;
+
 procedure TStickyWindows.OpenNative(const ID:string;StoredBounds:Boolean;Activate:Boolean;ToolbarSettings:Boolean);
 var W:TNoteEditorWindow;D:TJSONObject;Token:string;
 begin
@@ -217,8 +236,8 @@ begin
       W.Session.SetViewURL(FBaseURL+'editor.html?nativeEditor='+TNetEncoding.URL.Encode(Token)+'&sticky='+ID);
       // Preserve current live geometry when only changing options.
       var S:=W.Session.Snapshot;
-      if (S.WindowWidth>0) and not StoredBounds then W.ConfigureDesktop(S.WindowX,S.WindowY,S.WindowWidth,S.WindowHeight,D.GetValue<Boolean>('topmost'),True,D.GetValue<Boolean>('collapsed',False))
-      else W.ConfigureDesktop(D.GetValue<Integer>('x'),D.GetValue<Integer>('y'),D.GetValue<Integer>('width'),D.GetValue<Integer>('height'),D.GetValue<Boolean>('topmost'),True,D.GetValue<Boolean>('collapsed',False));
+      if (S.WindowWidth>0) and not StoredBounds then W.ConfigureDesktop(S.WindowX,S.WindowY,S.WindowWidth,S.WindowHeight,D.GetValue<Boolean>('topmost'),True,D.GetValue<Boolean>('collapsed',False),D.GetValue<Integer>('compactView',0))
+      else W.ConfigureDesktop(D.GetValue<Integer>('x'),D.GetValue<Integer>('y'),D.GetValue<Integer>('width'),D.GetValue<Integer>('height'),D.GetValue<Boolean>('topmost'),True,D.GetValue<Boolean>('collapsed',False),D.GetValue<Integer>('compactView',0));
       W.SetDesktopPaperColor(D.GetValue<string>('color','white'));
       W.SetDesktopAppearance(D.GetValue<Integer>('opacity',100),D.GetValue<Boolean>('ghost',False));
     finally D.Free;end;
@@ -328,6 +347,12 @@ begin
 end;
 procedure TStickyWindows.Open(const ID:string);
 begin if ID<>'manager' then FStore.Options(ID,'',-1,1,-1,0);Enqueue('O'+ID);end;
+procedure TStickyWindows.ResetPlacement(const ID:string);
+begin
+  FStore.Get(ID).Free;
+  Enqueue('Z'+ID);
+end;
+
 procedure TStickyWindows.ShowReceived(const ID:string);
 begin
   if ID='manager' then raise EStickyConflict.Create(RSStickyWindowsUngueltigeHaftnotiz);
@@ -371,18 +396,18 @@ begin
     W.ApplyDesktopBounds(S.WindowX,S.WindowY,S.WindowWidth,S.WindowHeight,S.Topmost);
   end;
 end;
-procedure TStickyWindows.Collapse(const ID,Token:string;Collapsed:Boolean;Height:Integer);
+procedure TStickyWindows.Collapse(const ID,Token:string;Collapsed:Boolean;Height,CompactView:Integer);
 begin
   if Snapshot(ID,Token).State<>'open' then raise EStickyConflict.Create(RSStickyWindowsDasFensterIstGeschlossen);
-  if (ID='manager') or (Height<32) or (Height>120) then raise Exception.Create(RSStickyWindowsUngueltigeHaftnotizgroesse);
-  Enqueue('C'+IntToStr(Ord(Collapsed))+IntToStr(Height)+':'+ID);
+  if (ID='manager') or (Height<32) or (Height>120) or (CompactView<0) or (CompactView>2) or ((CompactView>0) and not Collapsed) then raise Exception.Create(RSStickyWindowsUngueltigeHaftnotizgroesse);
+  Enqueue('C'+IntToStr(Ord(Collapsed))+IntToStr(CompactView)+IntToStr(Height)+':'+ID);
 end;
-procedure TStickyWindows.CollapseNative(const ID:string;Collapsed:Boolean;Height:Integer);
+procedure TStickyWindows.CollapseNative(const ID:string;Collapsed:Boolean;Height,CompactView:Integer);
 var W:TNoteEditorWindow;S:TEditorSnapshot;
 begin
   if not FWindows.TryGetValue(ID,W) then Exit;PopupNative(ID,False);S:=W.Session.Snapshot;if S.State<>'open' then Exit;
   FlushLayout(ID);
-  FStore.Collapse(ID,Collapsed,Height,S.WindowX,S.WindowY,S.WindowWidth,S.WindowHeight,{$IFDEF MACOS}True{$ELSE}False{$ENDIF});
+  FStore.Collapse(ID,Collapsed,Height,S.WindowX,S.WindowY,S.WindowWidth,S.WindowHeight,{$IFDEF MACOS}True{$ELSE}False{$ENDIF},CompactView);
   OpenNative(ID,True);
 end;
 procedure TStickyWindows.RequestContextAccess;

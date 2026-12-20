@@ -33,6 +33,44 @@ begin
     Store.Collapse(ID,True,48,42,63,480,620,False);
     D:=Store.Get(ID);try Check(D.GetValue<Integer>('y')=63,'Windows top edge preserved');finally D.Free;end;
     Store.Collapse(ID,False,48,42,63,480,48,False);
+    for var TopAnchored in [False,True] do begin
+      var HeaderY:=63;
+      if TopAnchored then HeaderY:=635;
+      Store.Collapse(ID,True,48,42,63,480,620,TopAnchored);
+      Store.Collapse(ID,True,48,42,HeaderY,480,48,TopAnchored,1);
+      D:=Store.Get(ID);try
+        Check((D.GetValue<Integer>('compactView')=1) and (D.GetValue<Integer>('width')=52) and (D.GetValue<Integer>('height')=52),'Square dimensions');
+        Check(not TopAnchored or (D.GetValue<Integer>('y')=HeaderY-4),'Square preserves the top edge');
+        HeaderY:=D.GetValue<Integer>('y');
+      finally D.Free;end;
+      Store.Bounds(ID,88,HeaderY+10,52,52);
+      Store.Collapse(ID,True,48,88,HeaderY+10,52,52,TopAnchored,2);
+      Store.Free;Store:=TStickyNotes.Create(Root);
+      D:=Store.Get(ID);try
+        Check((D.GetValue<Integer>('compactView')=2) and (D.GetValue<Integer>('width')=44) and (D.GetValue<Integer>('height')=44),'Pin dimensions persist across restart');
+        HeaderY:=D.GetValue<Integer>('y');
+      finally D.Free;end;
+      Store.Bounds(ID,125,HeaderY+20,44,44);
+      Store.Collapse(ID,False,48,125,HeaderY+20,44,44,TopAnchored);
+      D:=Store.Get(ID);try
+        Check(not D.GetValue<Boolean>('collapsed') and (D.GetValue<Integer>('compactView')=0),'Pin unrolls to a normal note');
+        Check((D.GetValue<Integer>('width')=480) and (D.GetValue<Integer>('height')=620) and (D.GetValue<Integer>('x')=125),'Restore expanded size at the dragged position');
+        Check(D.GetValue<Integer>('y')=93,'Preserve the dragged top edge');
+      finally D.Free;end;
+    end;
+
+    Store.Collapse(ID,True,48,125,93,480,620,False);
+    Store.Collapse(ID,True,48,125,93,480,48,False,1);
+    Store.Collapse(ID,True,48,125,93,52,52,False,2);
+    Store.Options(ID,'',-1,0,-1,1);
+    Store.ResetPlacement(ID,1000,200,800,760);
+    D:=Store.Get(ID);try
+      Check(D.GetValue<Boolean>('visible') and not D.GetValue<Boolean>('ghost'),'Hidden ghost pin is shown and can be clicked');
+      Check(not D.GetValue<Boolean>('collapsed') and (D.GetValue<Integer>('compactView')=0),'Reset unrolls the pin');
+      Check((D.GetValue<Integer>('width')=480) and (D.GetValue<Integer>('height')=620),'Reset restores expanded size');
+      Check((D.GetValue<Integer>('x')=1080) and (D.GetValue<Integer>('y')=280),'Reset uses the default offset on the management screen');
+      Check(D.GetValue<Integer>('revision')=1,'Reset preserves the content revision');
+    finally D.Free;end;
     P:=TJSONObject.Create.AddPair('content','Sticky changed').AddPair('links','').AddPair('expectedRevision',TJSONNumber.Create(1)).AddPair('imageUploads',TJSONArray.Create);
     try R:=Store.Save(ID,P);R.Free;Check(N.Content='Changed original','Sticky edits do not affect original');
       Before:=TFile.ReadAllText(TPath.Combine(TPath.Combine(Root,ID),'note.json'));

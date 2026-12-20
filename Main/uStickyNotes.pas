@@ -10,7 +10,7 @@ type
     procedure WriteDocument(const ID:string;Doc:TJSONObject);
     function ReadDocument(const ID:string):TJSONObject;
     procedure RememberTransfer(Doc:TJSONObject);
-    procedure PlaceNew(Doc:TJSONObject);
+    procedure PlaceNew(Doc:TJSONObject; const ExcludeID:string=''; OriginX:Integer=0; OriginY:Integer=0; WorkWidth:Integer=0; WorkHeight:Integer=0);
     procedure RequireUnlocked(Doc:TJSONObject);
     procedure PutImage(const ID:string;Images:TJSONArray;const Image:TNoteImage);
     procedure PruneImages(const ID:string;Doc:TJSONObject;const Content:string);
@@ -34,7 +34,8 @@ type
     function ClaimDue(const NowUTC:string):TArray<TStickyReminder>;
     procedure RetryReminder(const ID,Expected:string);
     procedure Options(const ID,Color:string;Topmost,Visible:Integer;Opacity:Integer=-1;Ghost:Integer=-1;ToolsPinned:Integer=-1);
-    procedure Collapse(const ID:string;Collapsed:Boolean;HeaderHeight,X,Y,Width,Height:Integer;TopAnchored:Boolean);
+    procedure Collapse(const ID:string;Collapsed:Boolean;HeaderHeight,X,Y,Width,Height:Integer;TopAnchored:Boolean;CompactView:Integer=0);
+    procedure ResetPlacement(const ID:string; X,Y,WorkWidth,WorkHeight:Integer);
     procedure Bounds(const ID:string;X,Y,Width,Height:Integer);
     function Image(const ID,ImageID:string):TNoteImage;
     procedure EnsureFileLinks(const ID:string;const Links:TArray<TNoteFileLink>);
@@ -102,15 +103,56 @@ procedure TStickyNotes.RequireUnlocked(Doc:TJSONObject);
 begin
   if Doc.GetValue<Boolean>('isLocked',False) then raise ENoteLocked.Create('note_locked');
 end;
-procedure TStickyNotes.PlaceNew(Doc:TJSONObject);
-var Index:Integer;
+procedure TStickyNotes.PlaceNew(Doc:TJSONObject; const ExcludeID:string; OriginX,OriginY,WorkWidth,WorkHeight:Integer);
+var Index,OffsetX,OffsetY,Available:Integer;
 begin
   Index:=0;
   for var Path in TDirectory.GetDirectories(FRoot) do
-    if ValidID(ExtractFileName(Path)) and TFile.Exists(TPath.Combine(Path,'note.json')) then Inc(Index);
-  SetValue(Doc,'x',TJSONNumber.Create(80+(Index mod 12)*24));
-  SetValue(Doc,'y',TJSONNumber.Create(80+(Index mod 12)*24));
+    if ValidID(ExtractFileName(Path)) and not SameText(ExtractFileName(Path),ExcludeID) and
+       TFile.Exists(TPath.Combine(Path,'note.json')) then Inc(Index);
+  OffsetX:=80+(Index mod 12)*24;
+  OffsetY:=OffsetX;
+  if WorkWidth>0 then begin
+    Available:=WorkWidth-Doc.GetValue<Integer>('width');
+    if Available<0 then Available:=0;
+    if OffsetX>Available then OffsetX:=Available;
+  end;
+  if WorkHeight>0 then begin
+    Available:=WorkHeight-Doc.GetValue<Integer>('height');
+{$IFNDEF MACOS}
+    if Available<0 then Available:=0;
+{$ENDIF}
+    if OffsetY>Available then OffsetY:=Available;
+  end;
+  SetValue(Doc,'x',TJSONNumber.Create(OriginX+OffsetX));
+  SetValue(Doc,'y',TJSONNumber.Create(OriginY+OffsetY));
 end;
+
+procedure TStickyNotes.ResetPlacement(const ID:string; X,Y,WorkWidth,WorkHeight:Integer);
+var Doc:TJSONObject; Width,Height:Integer;
+begin
+  TMonitor.Enter(FLock);
+  try
+    Doc:=ReadDocument(ID);
+    try
+      Width:=Doc.GetValue<Integer>('width');
+      Height:=Doc.GetValue<Integer>('height');
+      if Doc.GetValue<Integer>('compactView',0)>0 then
+        Width:=Doc.GetValue<Integer>('expandedWidth',420);
+      if Doc.GetValue<Boolean>('collapsed',False) then
+        Height:=Doc.GetValue<Integer>('expandedHeight',480);
+      SetValue(Doc,'width',TJSONNumber.Create(Width));
+      SetValue(Doc,'height',TJSONNumber.Create(Height));
+      SetValue(Doc,'collapsed',TJSONBool.Create(False));
+      SetValue(Doc,'compactView',TJSONNumber.Create(0));
+      SetValue(Doc,'visible',TJSONBool.Create(True));
+      SetValue(Doc,'ghost',TJSONBool.Create(False));
+      PlaceNew(Doc,ID,X,Y,WorkWidth,WorkHeight);
+      WriteDocument(ID,Doc);
+    finally Doc.Free;end;
+  finally TMonitor.Exit(FLock);end;
+end;
+
 function TStickyNotes.SetLocked(const ID:string;Locked:Boolean;ExpectedRevision:Int64):Int64;
 var D:TJSONObject;
 begin
@@ -355,7 +397,7 @@ begin
       try
         Doc:=ReadDocument(ID);
         Result.AddElement(TJSONObject.Create.AddPair('id',ID).AddPair('title',Doc.GetValue<string>('title')).AddPair('color',Doc.GetValue<string>('color'))
-          .AddPair('ghost',TJSONBool.Create(Doc.GetValue<Boolean>('ghost',False))).AddPair('opacity',TJSONNumber.Create(Doc.GetValue<Integer>('opacity',100))).AddPair('policy',Policy(ID)).AddPair('closedUtc',Doc.GetValue<string>('closedUtc','')).AddPair('visible',TJSONBool.Create(Doc.GetValue<Boolean>('visible'))).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('preview',Copy(Doc.GetValue<string>('content'),1,160)));
+          .AddPair('ghost',TJSONBool.Create(Doc.GetValue<Boolean>('ghost',False))).AddPair('opacity',TJSONNumber.Create(Doc.GetValue<Integer>('opacity',100))).AddPair('policy',Policy(ID)).AddPair('closedUtc',Doc.GetValue<string>('closedUtc','')).AddPair('visible',TJSONBool.Create(Doc.GetValue<Boolean>('visible'))).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('compactView',TJSONNumber.Create(Doc.GetValue<Integer>('compactView',0))).AddPair('preview',Copy(Doc.GetValue<string>('content'),1,160)));
       except
         Result.AddElement(TJSONObject.Create.AddPair('id',ID).AddPair('title',RSStickyNotesHaftnotizKannNichtGelesenWerden2).AddPair('color','gray').AddPair('visible',TJSONBool.Create(False)).AddPair('preview',RSStickyNotesDieDateiIstBeschaedigtAndereHaftnotizen));
       end;
@@ -463,29 +505,60 @@ begin
     WriteDocument(ID,Doc);
   finally Doc.Free;end;finally TMonitor.Exit(FLock);end;
 end;
-procedure TStickyNotes.Collapse(const ID:string;Collapsed:Boolean;HeaderHeight,X,Y,Width,Height:Integer;TopAnchored:Boolean);
-var Doc:TJSONObject;NewHeight,Expanded:Integer;WasCollapsed:Boolean;
+procedure TStickyNotes.Collapse(const ID:string;Collapsed:Boolean;HeaderHeight,X,Y,Width,Height:Integer;TopAnchored:Boolean;CompactView:Integer);
+var Doc:TJSONObject;NewHeight,NewWidth,ExpandedHeight,ExpandedWidth,OldCompact:Integer;WasCollapsed:Boolean;
 begin
-  if (HeaderHeight<32) or (HeaderHeight>120) or (Width<StickyMinWidth) or (Height<32) then raise Exception.Create(RSStickyNotesUngueltigeHaftnotizgroesse);
-  TMonitor.Enter(FLock);try Doc:=ReadDocument(ID);try
-    WasCollapsed:=Doc.GetValue<Boolean>('collapsed',False);if (WasCollapsed=Collapsed) and (not Collapsed or (Height=HeaderHeight)) then Exit;
-    if WasCollapsed then Expanded:=Doc.GetValue<Integer>('expandedHeight',480) else Expanded:=Height;
-    if Expanded<StickyMinHeight then Expanded:=StickyMinHeight;
-    if Collapsed then NewHeight:=HeaderHeight else NewHeight:=Expanded;
-    if TopAnchored then Y:=Y+Height-NewHeight;
-    SetValue(Doc,'collapsed',TJSONBool.Create(Collapsed));SetValue(Doc,'expandedHeight',TJSONNumber.Create(Expanded));
-    SetValue(Doc,'x',TJSONNumber.Create(X));SetValue(Doc,'y',TJSONNumber.Create(Y));
-    SetValue(Doc,'width',TJSONNumber.Create(Width));SetValue(Doc,'height',TJSONNumber.Create(NewHeight));WriteDocument(ID,Doc);
-  finally Doc.Free;end;finally TMonitor.Exit(FLock);end;
+  if (HeaderHeight<32) or (HeaderHeight>120) or (Height<32) or
+     (CompactView<0) or (CompactView>2) or ((CompactView>0) and not Collapsed) then
+    raise Exception.Create(RSStickyNotesUngueltigeHaftnotizgroesse);
+  TMonitor.Enter(FLock);
+  try
+    Doc:=ReadDocument(ID);
+    try
+      WasCollapsed:=Doc.GetValue<Boolean>('collapsed',False);
+      OldCompact:=Doc.GetValue<Integer>('compactView',0);
+      if (OldCompact=0) and (Width<StickyMinWidth) then
+        raise Exception.Create(RSStickyNotesUngueltigeHaftnotizgroesse);
+      if (WasCollapsed=Collapsed) and (OldCompact=CompactView) and
+         ((CompactView>0) or not Collapsed or (Height=HeaderHeight)) then Exit;
+      ExpandedHeight:=Height;
+      if WasCollapsed then ExpandedHeight:=Doc.GetValue<Integer>('expandedHeight',480);
+      if ExpandedHeight<StickyMinHeight then ExpandedHeight:=StickyMinHeight;
+      ExpandedWidth:=Width;
+      if OldCompact>0 then ExpandedWidth:=Doc.GetValue<Integer>('expandedWidth',420);
+      if ExpandedWidth<StickyMinWidth then ExpandedWidth:=StickyMinWidth;
+      NewWidth:=ExpandedWidth;
+      if not Collapsed then NewHeight:=ExpandedHeight
+      else case CompactView of
+        1: begin NewWidth:=52;NewHeight:=52;end;
+        2: begin NewWidth:=44;NewHeight:=44;end;
+      else NewHeight:=HeaderHeight;
+      end;
+      if TopAnchored then Y:=Y+Height-NewHeight;
+      SetValue(Doc,'collapsed',TJSONBool.Create(Collapsed));
+      SetValue(Doc,'compactView',TJSONNumber.Create(CompactView));
+      SetValue(Doc,'expandedHeight',TJSONNumber.Create(ExpandedHeight));
+      SetValue(Doc,'expandedWidth',TJSONNumber.Create(ExpandedWidth));
+      SetValue(Doc,'x',TJSONNumber.Create(X));SetValue(Doc,'y',TJSONNumber.Create(Y));
+      SetValue(Doc,'width',TJSONNumber.Create(NewWidth));SetValue(Doc,'height',TJSONNumber.Create(NewHeight));
+      WriteDocument(ID,Doc);
+    finally Doc.Free;end;
+  finally TMonitor.Exit(FLock);end;
 end;
+
 procedure TStickyNotes.Bounds(const ID:string;X,Y,Width,Height:Integer);
 var Doc:TJSONObject;
 begin
-  if (Width<StickyMinWidth) or (Height<32) or (Width>16000) or (Height>16000) then Exit;
+  if (Height<32) or (Width>16000) or (Height>16000) then Exit;
   TMonitor.Enter(FLock);try Doc:=ReadDocument(ID);try
+    if Doc.GetValue<Integer>('compactView',0)>0 then begin
+      Width:=Doc.GetValue<Integer>('width');
+      Height:=Doc.GetValue<Integer>('height');
+    end else if Width<StickyMinWidth then Exit;
     if not Doc.GetValue<Boolean>('collapsed',False) and (Height<StickyMinHeight) then Exit;
     if (Doc.GetValue<Integer>('x')=X) and (Doc.GetValue<Integer>('y')=Y) and (Doc.GetValue<Integer>('width')=Width) and (Doc.GetValue<Integer>('height')=Height) then Exit;
-    SetValue(Doc,'x',TJSONNumber.Create(X));SetValue(Doc,'y',TJSONNumber.Create(Y));SetValue(Doc,'width',TJSONNumber.Create(Width));SetValue(Doc,'height',TJSONNumber.Create(Height));WriteDocument(ID,Doc);
+    SetValue(Doc,'x',TJSONNumber.Create(X));SetValue(Doc,'y',TJSONNumber.Create(Y));
+    SetValue(Doc,'width',TJSONNumber.Create(Width));SetValue(Doc,'height',TJSONNumber.Create(Height));WriteDocument(ID,Doc);
   finally Doc.Free;end;finally TMonitor.Exit(FLock);end;
 end;
 function TStickyNotes.Image(const ID,ImageID:string):TNoteImage;

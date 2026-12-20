@@ -246,7 +246,7 @@ type
 implementation
 
 uses
-  uAgentText, System.JSON, System.DateUtils,
+  uAgentText, System.JSON, System.DateUtils, System.Generics.Defaults,
   System.IOUtils,
   uAppPaths, uIconAppearance, uDiagnostics, uLanguageSettings, uLanguageRestart
 {$IF Defined(MSWINDOWS)}
@@ -303,13 +303,19 @@ const MENU_DELETE_STICKY_FIRST = 35000;
 {$ENDIF}
 
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
+function StickyMenuTitle(Note: TJSONValue): string;
+begin
+  Result := Trim(Note.GetValue<string>('title', ''));
+  if Result = '' then Result := RSStickyNote;
+end;
+
 procedure StickyMenuText(Note:TJSONValue;out Caption,HintText:string);
 const Days:array[0..2,1..7] of string=(('So.','Mo.','Di.','Mi.','Do.','Fr.','Sa.'),('Sun','Mon','Tue','Wed','Thu','Fri','Sat'),('zo','ma','di','wo','do','vr','za'));
 var LanguageIndex:Integer;
 var Title,Stamp:string;UTC,Local:TDateTime;Policy:TJSONObject;
 begin
   LanguageIndex:=0;if TLanguageSettings.ActiveLanguage='en' then LanguageIndex:=1 else if TLanguageSettings.ActiveLanguage='nl' then LanguageIndex:=2;
-  Title:=Trim(Note.GetValue<string>('title',''));if Title='' then Title:=RSStickyNote;
+  Title:=StickyMenuTitle(Note);
   HintText:=Title;
   Caption:=Title.Replace(#13,' ').Replace(#10,' ').Replace(#9,' ');
   if Length(Caption)>40 then begin
@@ -340,7 +346,7 @@ end;
 
 {$IF Defined(MSWINDOWS) or Defined(MACOS)}
 procedure TTrayIcon.RefreshStickyMenu;
-var Notes:TJSONArray;Caption,ID,HintText:string;
+var Notes:TJSONArray;Caption,ID,HintText:string; OrderedNotes: TArray<TJSONValue>;
 {$IFDEF MSWINDOWS}
 var Flags: UINT; DeleteMenuItems: HMENU;
 {$ELSE}
@@ -356,6 +362,16 @@ begin
   try
     if FHttpServer<>nil then Notes:=FHttpServer.StickyNotesList;
     if (Notes <> nil) and (Notes.Count > 0) then begin
+      SetLength(OrderedNotes, Notes.Count);
+      for var Index := 0 to Notes.Count - 1 do
+        OrderedNotes[Index] := Notes.Items[Index];
+      TArray.Sort<TJSONValue>(OrderedNotes, TComparer<TJSONValue>.Construct(
+        function(const Left, Right: TJSONValue): Integer
+        begin
+          Result := AnsiCompareText(StickyMenuTitle(Left), StickyMenuTitle(Right));
+          if Result = 0 then
+            Result := CompareStr(Left.GetValue<string>('id'), Right.GetValue<string>('id'));
+        end));
 {$IFDEF MSWINDOWS}
       DeleteMenuItems := CreatePopupMenu;
 {$ELSE}
@@ -366,7 +382,7 @@ begin
     if (Notes=nil) or (Notes.Count=0) then begin
 {$IFDEF MSWINDOWS}AppendMenu(FStickyMenu,MF_STRING or MF_GRAYED,0,PChar(RSNoStickyNotes));
 {$ELSE}Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr(RSNoStickyNotes),nil,StrToNSStr('')));Item.setEnabled(False);FStickyMenu.addItem(Item);Item.release;{$ENDIF}
-    end else for var Note in Notes do begin
+    end else for var Note in OrderedNotes do begin
       StickyMenuText(Note,Caption,HintText);ID:=Note.GetValue<string>('id');
 {$IFDEF MSWINDOWS}
       if Length(FStickyMenuIDs)>=5000 then Break;Flags:=MF_STRING;if Note.GetValue<Boolean>('visible',False) then Flags:=Flags or MF_CHECKED;
@@ -457,7 +473,7 @@ begin
     Tray.FStickyMenu.setAutoenablesItems(False);
     TStickyMenuDelegateTarget.Wrap((Tray.FStickyMenu as ILocalObject).GetObjectID).setMenuDelegate(Tray.FMenuHandler.GetObjectID);
     Tray.FMenuHandler.menuWillOpen(Tray.FStickyMenu);
-    Result:=(Tray.FStickyMenu.numberOfItems=4) and
+    Result:=(Tray.FStickyMenu.numberOfItems=5) and
       (NSStrToStr(TNSString.Wrap(Tray.FStickyMenu.itemAtIndex(0).representedObject))=ID) and
       (Length(NSStrToStr(Tray.FStickyMenu.itemAtIndex(0).title))<80) and
       ((ExpectedCaption='') or (NSStrToStr(Tray.FStickyMenu.itemAtIndex(0).title)=ExpectedCaption)) and
@@ -775,6 +791,13 @@ begin
         TrackPopupMenu(FStickyMenu, TPM_RIGHTBUTTON or TPM_BOTTOMALIGN or TPM_LEFTALIGN,
           FTrayMenuPoint.X, FTrayMenuPoint.Y, 0, FWindowHandle, nil);
         PostMessage(FWindowHandle, WM_NULL, 0, 0);
+        Message.Result := 0;
+        Exit;
+      end;
+    WM_INITMENUPOPUP:
+      if HMENU(Message.WParam) = FStickyMenu then
+      begin
+        RefreshStickyMenu;
         Message.Result := 0;
         Exit;
       end;

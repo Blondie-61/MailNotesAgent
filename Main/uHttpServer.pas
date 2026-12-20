@@ -1429,6 +1429,11 @@ begin
       if ID='' then raise Exception.Create(RSHttpServerHaftnotizFehlt);
       if SameText(Path,'/sticky/close') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Hide(ID,Token);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       NeedSession;
+      if SameText(Path,'/sticky/reset-placement') and SameText(ARequestInfo.Command,'POST') then begin
+        if ID<>'manager' then raise EStickyConflict.Create(RSHttpServerUngultigeHaftnotiz);
+        FStickyWindows.ResetPlacement(P('noteId'));
+        SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
       if SameText(Path,'/sticky/delete-effect') and SameText(ARequestInfo.Command,'POST') then begin
         if (ID='manager') or ((P('enabled')<>'0') and (P('enabled')<>'1')) then raise Exception.Create('invalid_effect_request');
         FStickyWindows.PrepareDeleteEffect(ID,P('enabled')='1');SendJson(AResponseInfo,'{"ok":true}');Exit;
@@ -1524,7 +1529,7 @@ begin
       end;
       if SameText(Path,'/sticky/collapse') and SameText(ARequestInfo.Command,'POST') then begin
         if (P('collapsed')<>'0') and (P('collapsed')<>'1') then raise Exception.Create(RSHttpServerUngueltigerFensterzustand);
-        FStickyWindows.Collapse(ID,Token,P('collapsed')='1',StrToInt(P('height')));SendJson(AResponseInfo,'{"ok":true}');Exit;
+        FStickyWindows.Collapse(ID,Token,P('collapsed')='1',StrToInt(P('height')),StrToIntDef(P('compactView'),0));SendJson(AResponseInfo,'{"ok":true}');Exit;
       end;
       if SameText(Path,'/sticky/drag') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Drag(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       // Older prototype copies had no file-link field. Capture it once only.
@@ -1576,6 +1581,8 @@ begin
         Response.AddPair('supportsExchange', TJSONBool.Create(FExchange<>nil));
         Response.AddPair('supportsTitleEditing', TJSONBool.Create(True));
         Response.AddPair('supportsTitleMarkup', TJSONBool.Create(True));
+        Response.AddPair('compactView', TJSONNumber.Create(Doc.GetValue<Integer>('compactView',0)));
+        Response.AddPair('doubleClickIntervalMs', TJSONNumber.Create(TNoteEditorWindow.DoubleClickIntervalMs));
         Response.AddPair('titleMarkup', Doc.GetValue<string>('titleMarkup',''));
         Response.AddPair('supportsFileLinkPicker', TJSONBool.Create(True));
         SendJson(AResponseInfo,Response.ToJSON);Exit;
