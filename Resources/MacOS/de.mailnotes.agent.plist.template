@@ -8,7 +8,7 @@
 
     <key>ProgramArguments</key>
     <array>
-       <string>@@HOME@@/Library/Application Support/MailNotes/Agent/MailNotesAgent.app/Contents/MacOS/MailNotesAgent</string>
+       <string>/Applications/MailNotesAgent.app/Contents/MacOS/MailNotesAgent</string>
     </array>
 
     <key>RunAtLoad</key>

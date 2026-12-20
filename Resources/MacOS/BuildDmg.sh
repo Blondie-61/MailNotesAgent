@@ -64,7 +64,7 @@ else
 fi
 echo
 if [ "$result" -eq 0 ]; then
-  echo "Fertig. Zum Testen die installierte MailNotesAgent.app im Finder starten."
+  echo "Fertig. MailNotesAgent läuft unter Programme."
 else
   echo "Installation nicht erfolgreich. Die Fehlermeldung steht oben."
 fi
@@ -96,8 +96,8 @@ Datenschutz & Sicherheit erforderlich sein. Bei heruntergeladenen Kopien
 kann die Genehmigung je nach macOS-Version auch fuer die App noetig sein.
 
 Das Skript installiert fuer den angemeldeten Benutzer nach
-~/Library/Application Support/MailNotes/Agent/MailNotesAgent.app
-Der Agent wird standardmaessig manuell gestartet.
+/Applications/MailNotesAgent.app
+Die App wird nach der Installation gestartet und geprueft.
 Optional kann das Installationsskript mit --autostart aufgerufen werden.
 Das Outlook-Add-in wird vom Agenten aus dem App-Bundle uebernommen.
 

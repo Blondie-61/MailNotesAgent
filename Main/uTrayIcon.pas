@@ -2271,7 +2271,7 @@ begin
   FPopupMenu.addItem(TNSMenuItem.Wrap(TNSMenuItem.OCClass.separatorItem));
 
   BackupDirectory := TAppPaths.BackupDirectory;
-  if (BackupDirectory <> '') and TDirectory.Exists(BackupDirectory) then
+  if (BackupDirectory <> '') then
     BackupCaption := RSTrayIconDatenbankSichern2
   else
     BackupCaption := AgentText('MailNotes sichern ') + WideChar($2026);
@@ -2385,7 +2385,7 @@ begin
   if FBackupMenuItem <> nil then
   begin
     BackupDirectory := TAppPaths.BackupDirectory;
-    if (BackupDirectory <> '') and TDirectory.Exists(BackupDirectory) then
+    if (BackupDirectory <> '') then
       FBackupMenuItem.setTitle(StrToNSStr(RSTrayIconDatenbankSichern2))
     else
       FBackupMenuItem.setTitle(StrToNSStr(AgentText('MailNotes sichern ') + WideChar($2026)));

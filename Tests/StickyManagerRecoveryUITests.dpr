@@ -95,7 +95,7 @@ Check(Server.StickyFrameForTest(StickyID),'Caption, resize edge or keyboard focu
 {$IFDEF MSWINDOWS}Check(Geometry.WindowY=Expanded.WindowY,'Folding moved Windows top edge');
 {$ELSE}Check(Geometry.WindowY+Geometry.WindowHeight=Expanded.WindowY+Expanded.WindowHeight,'Folding moved Mac top edge');{$ENDIF}
     for var CompactView:=1 to 2 do begin
-      var Size:=52;if CompactView=2 then Size:=44;
+      var Size:=Geometry.WindowHeight-4;if Size<32 then Size:=32;if CompactView=2 then Size:=44;
       Form.Values['compactView']:=IntToStr(CompactView);
       Client.Post('http://localhost:48580/sticky/collapse',Form);
       Deadline:=IncSecond(Now,5);

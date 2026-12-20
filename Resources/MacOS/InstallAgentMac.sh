@@ -2,7 +2,9 @@
 set -euo pipefail
 
 LABEL="de.mailnotes.agent"
-INSTALL_DIR="$HOME/Library/Application Support/MailNotes/Agent"
+INSTALL_DIR="/Applications"
+LEGACY_APP="$HOME/Library/Application Support/MailNotes/Agent/MailNotesAgent.app"
+MIGRATION_DIR="$HOME/Library/Application Support/MailNotes/MigrationBackup"
 INSTALL_APP="$INSTALL_DIR/MailNotesAgent.app"
 LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
 PLIST_TARGET="$LAUNCH_AGENTS_DIR/$LABEL.plist"
@@ -196,6 +198,10 @@ elif /usr/sbin/lsof -nP -iTCP:48571 -sTCP:LISTEN >/dev/null 2>&1; then
   exit 6
 fi
 
+if [ ! -w "$INSTALL_DIR" ]; then
+  echo "Fehler: Der angemeldete Benutzer kann nicht in $INSTALL_DIR schreiben."
+  exit 6
+fi
 echo "Installationsverzeichnisse anlegen ..."
 mkdir -p "$INSTALL_DIR" "$LAUNCH_AGENTS_DIR" "$HOME/Library/Logs" "$TLS_DIR"
 
@@ -223,6 +229,7 @@ fi
 OLD_MOVED=0
 NEW_INSTALLED=0
 LAUNCH_CHANGED=0
+STARTED_MANUALLY=0
 
 rollback_installation() {
   local result=$?
@@ -231,6 +238,17 @@ rollback_installation() {
     echo "Installation fehlgeschlagen. Vorigen Stand wiederherstellen ..."
     if [ "$LAUNCH_CHANGED" -eq 1 ]; then
       launchctl bootout "gui/$(id -u)" "$PLIST_TARGET" >/dev/null 2>&1 || true
+    fi
+    if [ "$STARTED_MANUALLY" -eq 1 ]; then
+      /usr/bin/osascript -l JavaScript -e '
+        ObjC.import("AppKit");
+        function run(argv) {
+          const apps=$.NSRunningApplication.runningApplicationsWithBundleIdentifier("de.mailnotes.agent");
+          for (let i=0; i<apps.count; i++) {
+            const app=apps.objectAtIndex(i);
+            if (ObjC.unwrap(app.executableURL.path)===argv[0]) app.terminate;
+          }
+        }' "$INSTALL_APP/Contents/MacOS/MailNotesAgent" >/dev/null 2>&1 || true
     fi
     if [ "$NEW_INSTALLED" -eq 1 ]; then
       rm -rf "$INSTALL_APP"
@@ -279,29 +297,20 @@ if ! "$LSREGISTER" -f "$INSTALL_APP"; then
   echo "Hinweis: macOS-App-Registrierung konnte noch nicht aktualisiert werden."
 fi
 
-if [ "$ENABLE_AUTOSTART" -eq 0 ]; then
-  LAUNCH_CHANGED=1
-  rm -f "$PLIST_TARGET"
-  if [ "$OLD_MOVED" -eq 1 ]; then
-    rm -rf "$ROLLBACK_APP"
-  fi
-  echo
-  echo "MailNotesAgent $EXPECTED_VERSION ist ohne Autostart installiert."
-  echo "Zum Testen die App im Finder oeffnen:"
-  echo "  $INSTALL_APP"
-  exit 0
-fi
-
-echo "LaunchAgent-Konfiguration erzeugen ..."
-# HOME sowohl fuer XML als auch fuer die sed-Ersetzung maskieren.
-XML_HOME=$(printf '%s' "$HOME" | sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-ESCAPED_HOME=$(printf '%s' "$XML_HOME" | sed 's/[&|\\]/\\&/g')
 LAUNCH_CHANGED=1
-sed "s|@@HOME@@|$ESCAPED_HOME|g" "$PLIST_TEMPLATE" > "$PLIST_TARGET"
-plutil -lint "$PLIST_TARGET"
-
-echo "LaunchAgent laden ..."
-launchctl bootstrap "gui/$(id -u)" "$PLIST_TARGET"
+if [ "$ENABLE_AUTOSTART" -eq 0 ]; then
+  rm -f "$PLIST_TARGET"
+  STARTED_MANUALLY=1
+  /usr/bin/open -n "$INSTALL_APP"
+else
+  echo "LaunchAgent-Konfiguration erzeugen ..."
+  XML_HOME=$(printf '%s' "$HOME" | sed 's/\&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+  ESCAPED_HOME=$(printf '%s' "$XML_HOME" | sed 's/[&|\\]/\\&/g')
+  sed "s|@@HOME@@|$ESCAPED_HOME|g" "$PLIST_TEMPLATE" > "$PLIST_TARGET"
+  plutil -lint "$PLIST_TARGET"
+  echo "LaunchAgent laden ..."
+  launchctl bootstrap "gui/$(id -u)" "$PLIST_TARGET"
+fi
 
 echo "Start und HTTPS-Verbindung pruefen ..."
 READY=0
@@ -323,6 +332,13 @@ if [ "$READY" -ne 1 ]; then
   exit 5
 fi
 
+# Only retire the legacy copy once the exact version and executable path respond.
+if [ -d "$LEGACY_APP" ]; then
+  mkdir -p "$MIGRATION_DIR"
+  legacy_backup="$(mktemp -d "$MIGRATION_DIR/previous-agent.XXXXXX")"
+  "$LSREGISTER" -u "$LEGACY_APP" >/dev/null 2>&1 || true
+  mv "$LEGACY_APP" "$legacy_backup/MailNotesAgent.previous"
+fi
 if [ "$OLD_MOVED" -eq 1 ]; then
   rm -rf "$ROLLBACK_APP"
 fi

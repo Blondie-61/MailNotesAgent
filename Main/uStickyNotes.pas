@@ -71,11 +71,24 @@ begin Pair:=Doc.RemovePair(Key);Pair.Free;Doc.AddPair(Key,Value);end;
 function TStickyNotes.Folder(const ID:string):string;
 begin if not ValidID(ID) then raise Exception.Create(RSStickyNotesUngueltigeHaftnotiz);Result:=TPath.Combine(FRoot,ID);end;
 function TStickyNotes.ReadDocument(const ID:string):TJSONObject;
+const LegacySquareSize=36; SquareReduction=4; MinCompactSize=32;
 var V:TJSONValue;
 begin
   V:=TJSONObject.ParseJSONValue(TFile.ReadAllText(TPath.Combine(Folder(ID),'note.json'),TEncoding.UTF8));
   if not (V is TJSONObject) then begin V.Free;raise Exception.Create(RSStickyNotesHaftnotizKannNichtGelesenWerden);end;
   Result:=TJSONObject(V);
+  if (Result.GetValue<Integer>('compactView',0)=1) and not Result.GetValue<Boolean>('reducedSquare',False) then begin
+    var Size:=Result.GetValue<Integer>('squareSize',LegacySquareSize)-SquareReduction;
+    if Size<MinCompactSize then Size:=MinCompactSize;
+{$IFDEF MACOS}
+    SetValue(Result,'y',TJSONNumber.Create(Result.GetValue<Integer>('y')+
+      Result.GetValue<Integer>('height')-Size));
+{$ENDIF}
+    SetValue(Result,'width',TJSONNumber.Create(Size));
+    SetValue(Result,'height',TJSONNumber.Create(Size));
+    SetValue(Result,'squareSize',TJSONNumber.Create(Size));
+    SetValue(Result,'reducedSquare',TJSONBool.Create(True));
+  end;
   var Attachments:=Result.GetValue<TJSONArray>('attachments',nil);var Links:=Result.GetValue<TJSONArray>('fileLinks',nil);
   if (Attachments<>nil) and (Links<>nil) then for var Attachment in Attachments do begin
     var Blob:=Attachment.GetValue<string>('blob','');
@@ -530,7 +543,15 @@ begin
       NewWidth:=ExpandedWidth;
       if not Collapsed then NewHeight:=ExpandedHeight
       else case CompactView of
-        1: begin NewWidth:=52;NewHeight:=52;end;
+        1: begin
+          NewHeight:=HeaderHeight;
+          if WasCollapsed and (OldCompact=0) then NewHeight:=Height;
+          Dec(NewHeight,4);
+          if NewHeight<32 then NewHeight:=32;
+          NewWidth:=NewHeight;
+          SetValue(Doc,'squareSize',TJSONNumber.Create(NewWidth));
+          SetValue(Doc,'reducedSquare',TJSONBool.Create(True));
+        end;
         2: begin NewWidth:=44;NewHeight:=44;end;
       else NewHeight:=HeaderHeight;
       end;

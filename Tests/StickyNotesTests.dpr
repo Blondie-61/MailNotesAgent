@@ -39,12 +39,12 @@ begin
       Store.Collapse(ID,True,48,42,63,480,620,TopAnchored);
       Store.Collapse(ID,True,48,42,HeaderY,480,48,TopAnchored,1);
       D:=Store.Get(ID);try
-        Check((D.GetValue<Integer>('compactView')=1) and (D.GetValue<Integer>('width')=52) and (D.GetValue<Integer>('height')=52),'Square dimensions');
-        Check(not TopAnchored or (D.GetValue<Integer>('y')=HeaderY-4),'Square preserves the top edge');
+        Check((D.GetValue<Integer>('compactView')=1) and (D.GetValue<Integer>('width')=44) and (D.GetValue<Integer>('height')=44),'Square dimensions');
+        Check(not TopAnchored or (D.GetValue<Integer>('y')=HeaderY+4),'Square preserves the top edge');
         HeaderY:=D.GetValue<Integer>('y');
       finally D.Free;end;
-      Store.Bounds(ID,88,HeaderY+10,52,52);
-      Store.Collapse(ID,True,48,88,HeaderY+10,52,52,TopAnchored,2);
+      Store.Bounds(ID,88,HeaderY+10,44,44);
+      Store.Collapse(ID,True,48,88,HeaderY+10,44,44,TopAnchored,2);
       Store.Free;Store:=TStickyNotes.Create(Root);
       D:=Store.Get(ID);try
         Check((D.GetValue<Integer>('compactView')=2) and (D.GetValue<Integer>('width')=44) and (D.GetValue<Integer>('height')=44),'Pin dimensions persist across restart');
@@ -61,7 +61,7 @@ begin
 
     Store.Collapse(ID,True,48,125,93,480,620,False);
     Store.Collapse(ID,True,48,125,93,480,48,False,1);
-    Store.Collapse(ID,True,48,125,93,52,52,False,2);
+    Store.Collapse(ID,True,48,125,93,44,44,False,2);
     Store.Options(ID,'',-1,0,-1,1);
     Store.ResetPlacement(ID,1000,200,800,760);
     D:=Store.Get(ID);try
