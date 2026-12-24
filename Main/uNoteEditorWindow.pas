@@ -145,7 +145,7 @@ type
     FOnTabDrop: TProc<string>;
     FCompactView: Integer;
 {$IFDEF MACOS}    FSurfaceTransparent: Boolean;{$ENDIF}
-    FDesktopNote,FBorderless,FCollapsed,FApplyBounds,FContextVisible,FWantsFocus,FBlockActivation,FContextAttached:Boolean;
+    FDesktopNote,FBorderless,FCollapsed,FToolbarPopup,FApplyBounds,FContextVisible,FWantsFocus,FBlockActivation,FContextAttached:Boolean;
 {$IF Defined(MSWINDOWS)}
     FHandle:HWND;FForm:TForm;FWeb:TEdgeBrowser;FLoadedURL:string;
     FDrop:IDropTarget;FDropWindows:TList<HWND>;
@@ -174,7 +174,8 @@ type
     procedure ApplySurfaceTransparency(Enabled:Boolean);
     procedure SetDesktopPaperColor(const Color:string);
     procedure SetDesktopAppearance(Opacity:Integer;Ghost:Boolean);
-    procedure ApplyDesktopBounds(X,Y,Width,Height:Integer;Topmost:Boolean);
+    procedure ApplyDesktopBounds(X,Y,Width,Height:Integer;Topmost:Boolean;ToolbarPopup:Boolean=False);
+    property ToolbarPopup:Boolean read FToolbarPopup;
     procedure StartDrag;
     function CursorOnStackTarget(Stacked,Fanned:Boolean):Boolean;
     property OnPaperDrop:TProc read FOnPaperDrop write FOnPaperDrop;
@@ -336,7 +337,7 @@ procedure TNoteEditorWindow.PrepareDeleteEffect(Enabled:Boolean);
 begin
   if not FDesktopNote or not FBorderless then Exit;
   FDeleteEffect:=Enabled;
-  ApplySurfaceTransparency(Enabled or (FCompactView in [2,3]));
+  ApplySurfaceTransparency(Enabled or FToolbarPopup or (FCompactView in [2,3]));
 end;
 
 procedure TNoteEditorWindow.ApplySurfaceTransparency(Enabled:Boolean);
@@ -430,8 +431,9 @@ end;
 {$ENDIF}
 procedure TNoteEditorWindow.ConfigureDesktop(X,Y,Width,Height:Integer;Topmost,Borderless,Collapsed:Boolean;CompactView:Integer);
 begin FDesktopNote:=True;FBorderless:=Borderless;FCollapsed:=Collapsed;FCompactView:=CompactView;FApplyBounds:=True;FSession.SetWindowState(X,Y,Width,Height,Topmost);end;
-procedure TNoteEditorWindow.ApplyDesktopBounds(X,Y,Width,Height:Integer;Topmost:Boolean);
+procedure TNoteEditorWindow.ApplyDesktopBounds(X,Y,Width,Height:Integer;Topmost:Boolean;ToolbarPopup:Boolean);
 begin
+  FToolbarPopup:=ToolbarPopup;
   ConfigureDesktop(X,Y,Width,Height,Topmost,True,False);FWantsFocus:=False;
 {$IF Defined(MAILNOTES_HTTP_TEST) and not Defined(MAILNOTES_EDITOR_UI_TEST)}FSession.SetWindowState(X,Y,Width,Height,Topmost);Exit;{$ENDIF}
 {$IFDEF MSWINDOWS}ShowEditor;BoundsChanged(nil);{$ELSE}
@@ -904,7 +906,7 @@ begin
   if FBorderless then begin
     FForm.Color:=FPaperColor;
     var Edge:=MulDiv(6,FForm.CurrentPPI,96);
-    if FCompactView>0 then Edge:=0;
+    if (FCompactView>0) or FToolbarPopup then Edge:=0;
     FForm.Padding.Left:=Edge;FForm.Padding.Right:=Edge;
     if FCollapsed then begin FForm.Padding.Top:=0;FForm.Padding.Bottom:=0;end
     else begin FForm.Padding.Top:=Edge;FForm.Padding.Bottom:=Edge;end;
@@ -919,7 +921,7 @@ begin
   if FDesktopNote then begin if S.Topmost then SetWindowPos(FForm.Handle,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE) else SetWindowPos(FForm.Handle,HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE);end;
   if FDesktopNote then begin
     SetDesktopAppearance(FOpacity,FGhost);
-    if FBorderless then ApplySurfaceTransparency(FDeleteEffect or (FCompactView in [2,3]));
+    if FBorderless then ApplySurfaceTransparency(FDeleteEffect or FToolbarPopup or (FCompactView in [2,3]));
   end;
   FForm.Caption:='MailNotes - '+S.Subject;if FContextVisible then begin if FWantsFocus then begin FForm.Show;FForm.BringToFront;end else begin FBlockActivation:=True;try FForm.Visible:=True;ShowWindow(FForm.Handle,SW_SHOWNOACTIVATE);finally FBlockActivation:=False;end;end;end;if FContextVisible and FWantsFocus then SetForegroundWindow(FForm.Handle);
   if FLoadedURL<>S.URL then begin FLoadedURL:=S.URL;FWeb.Navigate(S.URL);end;
@@ -954,7 +956,7 @@ var C:ICoreWebView2Controller4;
 begin
   if Winapi.Windows.Failed(AResult) then begin FSession.Fail(RSNoteEditorWindowWebView2KonnteNichtGestartetWerdenBitte);Exit;end;
   if Supports(FWeb.ControllerInterface,ICoreWebView2Controller4,C) then C.Set_AllowExternalDrop(0);
-  if FDesktopNote and FBorderless then ApplySurfaceTransparency(FDeleteEffect or (FCompactView in [2,3]));
+  if FDesktopNote and FBorderless then ApplySurfaceTransparency(FDeleteEffect or FToolbarPopup or (FCompactView in [2,3]));
   AttachDropTargets;
 end;
 procedure TNoteEditorWindow.Navigating(Sender:TCustomEdgeBrowser;Args:TNavigationStartingEventArgs);
@@ -1309,7 +1311,7 @@ begin
   end;
   if FOwner.FDesktopNote then begin
     FOwner.SetDesktopAppearance(FOwner.FOpacity,FOwner.FGhost);
-    if FOwner.FBorderless then FOwner.ApplySurfaceTransparency(FOwner.FDeleteEffect or (FOwner.FCompactView in [2,3]));
+    if FOwner.FBorderless then FOwner.ApplySurfaceTransparency(FOwner.FDeleteEffect or FOwner.FToolbarPopup or (FOwner.FCompactView in [2,3]));
   end;
   FShown:=True;windowDidResize(nil);if not FOwner.FContextVisible then FWindow.orderOut(nil) else if FOwner.FWantsFocus then begin FWindow.makeKeyAndOrderFront(nil);TNSApplication.Wrap(TNSApplication.OCClass.sharedApplication).activateIgnoringOtherApps(True);end else if FOwner.FContextAttached then FWindow.orderFrontRegardless else FWindow.orderFront(nil);
   if FOwner.FMoveToCurrentSpace then begin

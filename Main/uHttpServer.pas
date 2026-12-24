@@ -1560,7 +1560,7 @@ begin
       end;
       if SameText(Path,'/sticky/popup') and SameText(ARequestInfo.Command,'POST') then begin
         if (P('expanded')<>'0') and (P('expanded')<>'1') then raise Exception.Create(RSHttpServerUngueltigeFensteroption);
-        FStickyWindows.Popup(ID,Token,P('expanded')='1');SendJson(AResponseInfo,'{"ok":true}');Exit;
+        FStickyWindows.Popup(ID,Token,P('expanded')='1',P('toolbar')='1');SendJson(AResponseInfo,'{"ok":true}');Exit;
       end;
       if SameText(Path,'/sticky/context/windows') then begin
         if not SameText(ARequestInfo.Command,'GET') then begin SendJson(AResponseInfo,'{"error":"method_not_allowed"}',405);Exit;end;
@@ -1647,9 +1647,11 @@ begin
             .AddPair('stackConfirmationsSkipped',TJSONBool.Create(TAppPaths.SkipStackConfirmation(False) or TAppPaths.SkipStackConfirmation(True)));
           SendJson(AResponseInfo,Response.ToJSON);Exit;
         end;
+        var ToolbarWidth,ToolbarOffset:Integer;
+        FStickyWindows.ToolbarPopupLayout(ID,ToolbarWidth,ToolbarOffset);
         Response:=TJSONObject.Create.AddPair('state',S.State).AddPair('ready',TJSONBool.Create(S.Ready)).AddPair('closeRequested',TJSONBool.Create(S.CloseRequested))
           .AddPair('closeRevision',TJSONNumber.Create(S.CloseRevision)).AddPair('filesRevision',TJSONNumber.Create(S.FilesRevision)).AddPair('feedback',S.Feedback).AddPair('color',Doc.GetValue<string>('color'))
-          .AddPair('supportsAppearance',TJSONBool.Create(True)).AddPair('opacity',TJSONNumber.Create(Doc.GetValue<Integer>('opacity',100))).AddPair('ghost',TJSONBool.Create(Doc.GetValue<Boolean>('ghost',False))).AddPair('supportsNativeImages',TJSONBool.Create(True)).AddPair('supportsPolicies',TJSONBool.Create(True)).AddPair('supportsPopup',TJSONBool.Create(True)).AddPair('popupExpanded',TJSONBool.Create(FStickyWindows.PopupExpanded(ID))).AddPair('windowWidth',TJSONNumber.Create(S.WindowWidth)).AddPair('windowHeight',TJSONNumber.Create(S.WindowHeight)).AddPair('policy',TStickyNotes.PolicyFromDocument(Doc)).AddPair('supportsCollapse',TJSONBool.Create(True)).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('borderless',TJSONBool.Create(True)).AddPair('topmost',TJSONBool.Create(Doc.GetValue<Boolean>('topmost'))).AddPair('sourceMailId',Doc.GetValue<string>('sourceMailId'))
+          .AddPair('supportsAppearance',TJSONBool.Create(True)).AddPair('opacity',TJSONNumber.Create(Doc.GetValue<Integer>('opacity',100))).AddPair('ghost',TJSONBool.Create(Doc.GetValue<Boolean>('ghost',False))).AddPair('supportsNativeImages',TJSONBool.Create(True)).AddPair('supportsPolicies',TJSONBool.Create(True)).AddPair('supportsPopup',TJSONBool.Create(True)).AddPair('supportsToolbarPopup',TJSONBool.Create(True)).AddPair('toolbarNoteWidth',TJSONNumber.Create(ToolbarWidth)).AddPair('toolbarNoteOffset',TJSONNumber.Create(ToolbarOffset)).AddPair('popupExpanded',TJSONBool.Create(FStickyWindows.PopupExpanded(ID))).AddPair('windowWidth',TJSONNumber.Create(S.WindowWidth)).AddPair('windowHeight',TJSONNumber.Create(S.WindowHeight)).AddPair('policy',TStickyNotes.PolicyFromDocument(Doc)).AddPair('supportsCollapse',TJSONBool.Create(True)).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('borderless',TJSONBool.Create(True)).AddPair('topmost',TJSONBool.Create(Doc.GetValue<Boolean>('topmost'))).AddPair('sourceMailId',Doc.GetValue<string>('sourceMailId'))
           .AddPair('supportsToolbarPreference',TJSONBool.Create(True)).AddPair('toolsPinned',TJSONBool.Create(Doc.GetValue<Boolean>('toolsPinned',True))).AddPair('supportsDeleteEffect',TJSONBool.Create(True)).AddPair('deleteEffect',TJSONBool.Create(FStickyWindows.DeleteEffectActive(ID))).AddPair('attentionRevision',TJSONNumber.Create(S.AttentionRevision))
           .AddPair('isLocked',TJSONBool.Create(Doc.GetValue<Boolean>('isLocked',False))).AddPair('modifiedAt',Doc.GetValue<string>('modifiedUtc',''))
           .AddPair('identity',TJSONObject.Create.AddPair('mailNotesId',ID).AddPair('messageId','sticky:'+ID).AddPair('itemId','').AddPair('conversationId','')

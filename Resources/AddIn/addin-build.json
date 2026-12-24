@@ -2,10 +2,6 @@
   "version": 1,
   "files": [
     {
-      "path": "010c5415bc35a778cb8e.css",
-      "sha256": "21d21209128d3ff5003092e434cef90abf832790ba07a4c143bd72acd62a746a"
-    },
-    {
       "path": "assets/divorce.svg",
       "sha256": "3a8fa883704a25c04572b473ed9b2a9c7dd6e029a084bf03fb41a86624a1fc1b"
     },
@@ -54,6 +50,10 @@
       "sha256": "2db98b4ad597d814287349c06ef46fc4b23bed3534dcca87c838f612a157b325"
     },
     {
+      "path": "b037f47e3205bd326050.css",
+      "sha256": "beaeaf0ae2fe481d28376a868885ce964d6fedb51baf8176a6274dd9cdc52ba2"
+    },
+    {
       "path": "commands.html",
       "sha256": "fe26a59ffb1d4e73a4e4896aefed714b8dd50015532e44938738136a33b3661f"
     },
@@ -71,11 +71,11 @@
     },
     {
       "path": "editor.html",
-      "sha256": "9fe462b6d9fb15aeec9f2b6c555aedff9f7c9381a4942c6e145fc6f73235a86f"
+      "sha256": "f8723a52169b368d77d81d2e40802a4f4069cb5a3445aab525e18d0e6d0115cc"
     },
     {
       "path": "manifest.xml",
-      "sha256": "611e8916c4291527898288006c1b9b0924c38ec2b9805a8f1939c402b4bac633"
+      "sha256": "b9fe5a97e5203b6227b67ce22676eb2a92ddab15dcf7f1dd06a05e3d3ed19a9c"
     },
     {
       "path": "polyfill.js",
@@ -87,16 +87,16 @@
     },
     {
       "path": "sticky-manager.js",
-      "sha256": "c52693790a471f7a2201829953f04111d897e3fa47197eb3f9b38bfdc30dfbcc"
+      "sha256": "c06fce6d000beebf99b354b241e2acd3fa78cf95e67d4a91e4e06839fd993211"
     },
     {
       "path": "taskpane.html",
-      "sha256": "d636f9017ed839c0f10a9f7c0a015c754b0a751af27b170976e970abba06fb7d"
+      "sha256": "8a00e17d6b11f9e63ab268c67104b5e7ed24d0e84b47ec9ad0497afc6eb6db11"
     },
     {
       "path": "taskpane.js",
-      "sha256": "a6fbe41a3045bf9200b5863ff2a259c3d3cd380a1d57a4d52b8b562343ae88a0"
+      "sha256": "45094555a3a54098c26fec8f167cf131d8f740a28c2c4bf8a76adb7174939f80"
     }
   ],
-  "buildId": "00fc2ff3d6d94bda9d5851728961178ad038181ce37273e5b8aa666c7963fe9d"
+  "buildId": "4c7b71c58871f209fbc5cf0160c4db7b5c327788ea032fceeccd86228cef6c34"
 }

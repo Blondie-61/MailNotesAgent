@@ -2324,3 +2324,45 @@ html.sticky-delete-effect, .sticky-delete-effect body,
   transform: translateY(-1px);
 }
 .sticky-stack-sort-line[hidden] { display: none; }
+
+@media (max-height: 119px) {
+  .desktop-sticky:not(.sticky-collapsed) #app { padding-bottom: 8px; }
+}
+
+.desktop-sticky .sticky-actions.sticky-tools-floating {
+  position: fixed;
+  inset: 2px 6px auto auto;
+  z-index: 20;
+  width: max-content;
+  max-width: calc(100vw - 12px);
+  flex-wrap: nowrap;
+  align-items: center;
+  padding: 2px 4px;
+  box-sizing: border-box;
+  background: var(--sticky-background, #fff);
+  border: 1px solid #0002;
+  border-radius: 6px;
+  visibility: hidden;
+}
+.desktop-sticky.sticky-toolbar-popup,
+.desktop-sticky.sticky-toolbar-popup body { background: transparent !important; }
+.desktop-sticky.sticky-toolbar-popup #app {
+  position: fixed;
+  inset: 32px auto 0 var(--sticky-toolbar-note-offset, 0px);
+  width: var(--sticky-toolbar-note-width);
+  border-radius: 10px;
+}
+.desktop-sticky.sticky-toolbar-popup .sticky-tools-floating {
+  visibility: visible;
+}
+
+.desktop-sticky .sticky-tools-hover-anchor { display: none; }
+.desktop-sticky.sticky-toolbar-popup .sticky-tools-heading:has(.sticky-tools-floating) > .sticky-tools-hover-anchor {
+  display: block;
+  position: absolute;
+  inset: 0 0 auto auto;
+  z-index: 5;
+  width: 23px;
+  height: 23px;
+  cursor: pointer;
+}

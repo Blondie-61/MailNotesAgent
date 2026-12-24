@@ -1,7 +1,7 @@
 ﻿unit uStickyPolicy;
 interface
 uses System.SysUtils,System.JSON;
-const StickyMinWidth=260;StickyMinHeight=120;
+const StickyMinWidth=140;StickyMinHeight=90;
 type
   TStickyDropPosition = record
     X,Y,WorkX,WorkY,WorkWidth,WorkHeight:Integer;

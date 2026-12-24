@@ -43,7 +43,7 @@ type
     function SwitchStackNative(const ID:string):Boolean;
     procedure ResetPlacementNative(const ID:string);
     procedure OpenNative(const ID:string;StoredBounds:Boolean=False;Activate:Boolean=True;ToolbarSettings:Boolean=False);
-    procedure PopupNative(const ID:string;Expanded:Boolean);
+    procedure PopupNative(const ID:string;Expanded:Boolean;Toolbar:Boolean=False);
     procedure CollapseNative(const ID:string;Collapsed:Boolean;Height,CompactView:Integer);
   public
     constructor Create(const Root,BaseURL:string);
@@ -86,7 +86,8 @@ type
     function DeleteEffectActive(const ID:string):Boolean;
     procedure RequestContextAccess;
     procedure Drag(const ID:string);
-    procedure Popup(const ID,Token:string;Expanded:Boolean);
+    procedure Popup(const ID,Token:string;Expanded:Boolean;Toolbar:Boolean=False);
+    procedure ToolbarPopupLayout(const ID:string;out Width,Offset:Integer);
     function PopupExpanded(const ID:string):Boolean;
     procedure Collapse(const ID,Token:string;Collapsed:Boolean;Height:Integer;CompactView:Integer=0);
     procedure FlushLayout(const ID:string);
@@ -219,7 +220,7 @@ begin
           if P<3 then raise Exception.Create(RSStickyWindowsUngueltigesFensterkommando);
           CollapseNative(ID.Substring(P+1),ID[1]='1',StrToInt(ID.Substring(2,P-2)),StrToInt(ID[2]));
         end
-        else if C[1]='V' then PopupNative(ID.Substring(1),ID[1]='1')
+        else if C[1]='V' then PopupNative(ID.Substring(2),ID[1]='1',ID[2]='1')
         else if C[1]='P' then FContext.RequestAccess
         else if (C[1]='E') or (C[1]='e') then begin if FWindows.TryGetValue(ID,Window) then Window.PrepareDeleteEffect(C[1]='E');end
         else if C[1]='B' then OfferStackDrop(ID)
@@ -227,7 +228,12 @@ begin
           var Separator:=ID.IndexOf(':');
           if Separator>0 then OfferTabDetach(ID.Substring(0,Separator),ID.Substring(Separator+1));
         end
-        else if C[1]='D' then begin if FWindows.TryGetValue(ID,Window) then Window.StartDrag;end
+        else if C[1]='D' then begin
+          if FWindows.TryGetValue(ID,Window) then begin
+            if Window.ToolbarPopup then PopupNative(ID,False,True);
+            Window.StartDrag;
+          end;
+        end
         else if C[1]='A' then begin if FWindows.TryGetValue(ID,Window) and (Window.Session.Snapshot.State='open') then OpenNative(ID);end
         else if FWindows.TryGetValue(ID,Window) then Window.Close;
       except on E:Exception do TMNDiagnostics.Error('StickyNotes',E.ClassName+': '+E.Message);end;
@@ -672,23 +678,62 @@ procedure TStickyWindows.RequestHide(const ID:string);
 begin if ID='manager' then raise EStickyConflict.Create(RSStickyWindowsUngueltigeHaftnotiz);Enqueue('Q'+ID);end;
 procedure TStickyWindows.Toggle(const ID:string);
 begin if ID='manager' then raise EStickyConflict.Create(RSStickyWindowsUngueltigeHaftnotiz);Enqueue('T'+ID);end;
-procedure TStickyWindows.Popup(const ID,Token:string;Expanded:Boolean);
+procedure TStickyWindows.Popup(const ID,Token:string;Expanded:Boolean;Toolbar:Boolean);
 begin
   if (ID='manager') or (Snapshot(ID,Token).State<>'open') then raise EStickyConflict.Create(RSStickyWindowsDasHaftnotizfensterIstGeschlossen);
-  Enqueue('V'+IntToStr(Ord(Expanded))+ID);
+  Enqueue('V'+IntToStr(Ord(Expanded))+IntToStr(Ord(Toolbar))+ID);
 end;
 function TStickyWindows.PopupExpanded(const ID:string):Boolean;
-begin TMonitor.Enter(FLock);try Result:=FPopupLayouts.ContainsKey(ID);finally TMonitor.Exit(FLock);end;end;
-procedure TStickyWindows.PopupNative(const ID:string;Expanded:Boolean);
-var W:TNoteEditorWindow;S:TEditorSnapshot;Width,Height,Y:Integer;
+var W:TNoteEditorWindow;
+begin
+  TMonitor.Enter(FLock);
+  try Result:=FPopupLayouts.ContainsKey(ID) and FWindows.TryGetValue(ID,W) and not W.ToolbarPopup;
+  finally TMonitor.Exit(FLock);end;
+end;
+
+procedure TStickyWindows.ToolbarPopupLayout(const ID:string;out Width,Offset:Integer);
+var W:TNoteEditorWindow; S:TEditorSnapshot;
+begin
+  Width:=0;Offset:=0;
+  TMonitor.Enter(FLock);
+  try
+    if FWindows.TryGetValue(ID,W) and W.ToolbarPopup and FPopupLayouts.TryGetValue(ID,S) then begin
+      Width:=S.WindowWidth;
+      Offset:=Max(0,S.WindowX-W.Session.Snapshot.WindowX);
+    end;
+  finally TMonitor.Exit(FLock);end;
+end;
+
+procedure TStickyWindows.PopupNative(const ID:string;Expanded:Boolean;Toolbar:Boolean);
+const ToolbarHeight=32;
+var W:TNoteEditorWindow;S:TEditorSnapshot;Width,Height,X,Y,WorkX,WorkY,WorkWidth,WorkHeight:Integer;
 begin
   if not FWindows.TryGetValue(ID,W) then Exit;if W.Session.Snapshot.State<>'open' then Exit;
   if Expanded then begin
-    if FPopupLayouts.ContainsKey(ID) then Exit;
-    S:=W.Session.Snapshot;FPopupLayouts.Add(ID,S);Width:=Max(S.WindowWidth,360);Height:=Max(S.WindowHeight,420);Y:=S.WindowY;
+    if FPopupLayouts.TryGetValue(ID,S) then begin
+      if Toolbar or not W.ToolbarPopup then Exit;
+    end else begin
+      S:=W.Session.Snapshot;
+      FPopupLayouts.Add(ID,S);
+    end;
+    X:=S.WindowX;Y:=S.WindowY;
+    if Toolbar then begin
+      Width:=Max(S.WindowWidth,340);Height:=S.WindowHeight+ToolbarHeight;
+      W.DesktopWorkArea(WorkX,WorkY,WorkWidth,WorkHeight);
+      X:=Max(WorkX,Min(X,WorkX+WorkWidth-Width));
+{$IFDEF MACOS}
+      Y:=Min(Y,WorkY+WorkHeight-Height);
+{$ELSE}
+      Y:=Max(WorkY,Y-ToolbarHeight);
+{$ENDIF}
+      W.ApplyDesktopBounds(X,Y,Width,Height,S.Topmost,True);
+      Exit;
+    end;
+    Width:=Max(S.WindowWidth,360);Height:=Max(S.WindowHeight,420);
 {$IFDEF MACOS}Y:=Y+S.WindowHeight-Height;{$ENDIF}
     W.ApplyDesktopBounds(S.WindowX,Y,Width,Height,S.Topmost);
   end else begin
+    if Toolbar and not W.ToolbarPopup then Exit;
     if not FPopupLayouts.TryGetValue(ID,S) then Exit;FPopupLayouts.Remove(ID);
     W.ApplyDesktopBounds(S.WindowX,S.WindowY,S.WindowWidth,S.WindowHeight,S.Topmost);
   end;
