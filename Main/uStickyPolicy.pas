@@ -3,6 +3,9 @@ interface
 uses System.SysUtils,System.JSON;
 const StickyMinWidth=260;StickyMinHeight=120;
 type
+  TStickyDropPosition = record
+    X,Y,WorkX,WorkY,WorkWidth,WorkHeight:Integer;
+  end;
   TStickyReminder = record ID,DueUTC,Title:string;end;
   TStickyPolicy = class
   public

@@ -17,6 +17,14 @@ type
   TStickyWindows=class
   private
     FBackupRestorePaused:Boolean;
+    FDropSource,FDropTarget:string;
+    FDropRevision,FDropSourceCount,FDropTargetCount:Integer;
+    FDropExpires:TDateTime;
+    FDropPosition:TStickyDropPosition;
+    FDropDetach,FDropAwaitSave:Boolean;
+    FHoverSource,FHoverTarget:string;
+    FHoverZones:TDictionary<string,Integer>;
+    FHoverCheck:UInt64;
     FManualReveals:TDictionary<string,Boolean>;
     FStore:TStickyNotes;FLock:TObject;FWindows:TObjectDictionary<string,TNoteEditorWindow>;FCommands:TQueue<string>;FBaseURL:string;
     FContext:TStickyContextMonitor;FNotify:TProc<Integer>;FTargetNotify:TReminderTargetNotifier;FPopupLayouts:TDictionary<string,TEditorSnapshot>;
@@ -27,8 +35,12 @@ type
 {$ELSE}
     FDispatcher:TStickyDispatcher;
 {$ENDIF}
+    procedure TrackStackDrop(const ID:string;Moving:Boolean);
+    procedure OfferStackDrop(const ID:string);
+    procedure OfferTabDetach(const ID,Member:string);
     procedure Enqueue(const Command:string);
-    procedure RevealNative(const ID:string);
+    procedure RevealNative(const ID:string;Activate:Boolean=True);
+    function SwitchStackNative(const ID:string):Boolean;
     procedure ResetPlacementNative(const ID:string);
     procedure OpenNative(const ID:string;StoredBounds:Boolean=False;Activate:Boolean=True;ToolbarSettings:Boolean=False);
     procedure PopupNative(const ID:string;Expanded:Boolean);
@@ -36,7 +48,7 @@ type
   public
     constructor Create(const Root,BaseURL:string);
     destructor Destroy;override;
-    function List:TJSONArray;
+    function List(IncludeSources:Boolean=False):TJSONArray;
 {$IF Defined(MAILNOTES_STICKY_TEST)}function TestImageFile(const ID,Path:string):Boolean;function TestClipboardImage(const ID:string;const Data:TBytes):Boolean;procedure TestContext(Value:TJSONObject);function TestVisible(const ID:string):Boolean;function TestForeground(const ID:string):Boolean;function TestContextSpaces(const ID:string):Boolean;procedure TestResize(const ID:string;Width,Height:Integer);{$ENDIF}
     procedure Tick;
     function ContextInfo(Inventory:Boolean=False):TJSONObject;
@@ -51,6 +63,13 @@ type
     procedure EndBackupRestore(Reload:Boolean);
     procedure Restore;
     procedure Open(const ID:string);
+    procedure StackSelect(const ID,Target:string);
+    procedure StackMembership(const IDs:TArray<string>;Join:Boolean);
+    procedure StackDropState(const ID:string;Response:TJSONObject);
+    procedure ResolveStackDrop(const ID:string;Revision:Integer;Accept,SkipConfirmation:Boolean);
+    procedure CompleteStackDrop(const ID:string;Revision:Integer;Saved:Boolean);
+    procedure DetachStackTab(const Front,Member:string;AtDrop:Boolean=False);
+    procedure RequestTabDetach(const ID,Member:string);
     procedure ResetPlacement(const ID:string);
     procedure OpenToolbarSettings;
     procedure ShowReceived(const ID:string);
@@ -77,7 +96,7 @@ type
     property Store:TStickyNotes read FStore;
   end;
 implementation
-uses uAgentText, System.DateUtils,System.IOUtils,System.NetEncoding,System.Math,uDiagnostics,uAppInfo,
+uses uAgentText, uAppPaths, System.DateUtils,System.IOUtils,System.NetEncoding,System.Math,uDiagnostics,uAppInfo,
 {$IFDEF MACOS}Macapi.Helpers,Macapi.ObjCRuntime,{$ENDIF}System.StrUtils;
 {$IFDEF MACOS}var GDispatchers:TObjectList<TStickyDispatcher>;{$ENDIF}
 const DISPATCH_STICKY=1024+189;
@@ -91,7 +110,7 @@ begin if Owner<>nil then Owner.ProcessCommands;end;
 {$ENDIF}
 constructor TStickyWindows.Create(const Root,BaseURL:string);
 begin
-  inherited Create;FManualReveals:=TDictionary<string,Boolean>.Create;FLock:=TObject.Create;FCommands:=TQueue<string>.Create;FWindows:=TObjectDictionary<string,TNoteEditorWindow>.Create([doOwnsValues]);
+  inherited Create;FHoverZones:=TDictionary<string,Integer>.Create;FManualReveals:=TDictionary<string,Boolean>.Create;FLock:=TObject.Create;FCommands:=TQueue<string>.Create;FWindows:=TObjectDictionary<string,TNoteEditorWindow>.Create([doOwnsValues]);
   FPopupLayouts:=TDictionary<string,TEditorSnapshot>.Create;FStore:=TStickyNotes.Create(Root);FBaseURL:=BaseURL;FContext:=TStickyContextMonitor.Create;
 {$IF not Defined(MAILNOTES_HTTP_TEST) or Defined(MAILNOTES_EDITOR_UI_TEST)}FContext.Start;{$ENDIF}
 {$IF not Defined(MAILNOTES_HTTP_TEST) or Defined(MAILNOTES_EDITOR_UI_TEST)}
@@ -105,7 +124,7 @@ begin
 {$IFDEF MACOS}if FDispatcher<>nil then FDispatcher.Owner:=nil;{$ENDIF}
   for var ID in FWindows.Keys do if ID<>'manager' then try FlushLayout(ID);except end;
 {$IFDEF MSWINDOWS}if FHandle<>0 then DeallocateHWnd(FHandle);{$ELSE}{ Pending Cocoa selectors retain their dispatcher until finalization. }{$ENDIF}
-  FManualReveals.Free;FPopupLayouts.Free;FWindows.Free;FCommands.Free;FStore.Free;FLock.Free;inherited;
+  FHoverZones.Free;FManualReveals.Free;FPopupLayouts.Free;FWindows.Free;FCommands.Free;FStore.Free;FLock.Free;inherited;
 end;
 procedure TStickyWindows.Enqueue(const Command:string);
 begin
@@ -164,8 +183,36 @@ begin
           if Separator > 0 then Hide(ID.Substring(0, Separator), ID.Substring(Separator + 1));
         end
         else if C[1]='J' then OpenNative('manager', False, True, True)
+        else if C[1]='S' then begin
+          var Separator:=ID.IndexOf(':');
+          var Source:=ID.Substring(0,Separator);
+          var Target:=ID.Substring(Separator+1);
+          var Stack:=FStore.StackView(Source);
+          if Stack<>nil then try
+            if (Stack.GetValue<string>('front')=Source) and (Target<>Source) then
+              for var Member in Stack.GetValue<TJSONArray>('members') do
+                if Member.GetValue<string>('id')=Target then begin RevealNative(Target);Break;end;
+          finally Stack.Free;end;
+        end
+        else if C[1]='G' then begin
+          var Notes:=FStore.List;
+          try
+            for var Note in Notes do begin
+              var NoteID:=Note.GetValue<string>('id');
+              if FWindows.TryGetValue(NoteID,Window) then begin
+                if not Note.GetValue<Boolean>('stackFront',True) then Window.SetContextVisible(False);
+              end else if Note.GetValue<Boolean>('visible',False) and Note.GetValue<Boolean>('stackFront',True) then
+                OpenNative(NoteID,True,False);
+            end;
+          finally Notes.Free;end;
+        end
         else if C[1]='O' then RevealNative(ID)
         else if C[1]='Z' then ResetPlacementNative(ID)
+        else if C[1]='Y' then begin
+          PopupNative(ID,False);
+          FManualReveals.AddOrSetValue(ID,True);
+          OpenNative(ID,True);
+        end
         else if C[1]='R' then OpenNative(ID,True,False)
         else if C[1]='C' then begin
           var P:=ID.IndexOf(':');
@@ -175,6 +222,11 @@ begin
         else if C[1]='V' then PopupNative(ID.Substring(1),ID[1]='1')
         else if C[1]='P' then FContext.RequestAccess
         else if (C[1]='E') or (C[1]='e') then begin if FWindows.TryGetValue(ID,Window) then Window.PrepareDeleteEffect(C[1]='E');end
+        else if C[1]='B' then OfferStackDrop(ID)
+        else if C[1]='b' then begin
+          var Separator:=ID.IndexOf(':');
+          if Separator>0 then OfferTabDetach(ID.Substring(0,Separator),ID.Substring(Separator+1));
+        end
         else if C[1]='D' then begin if FWindows.TryGetValue(ID,Window) then Window.StartDrag;end
         else if C[1]='A' then begin if FWindows.TryGetValue(ID,Window) and (Window.Session.Snapshot.State='open') then OpenNative(ID);end
         else if FWindows.TryGetValue(ID,Window) then Window.Close;
@@ -182,16 +234,52 @@ begin
     end;
   finally TMonitor.Exit(FLock);end;
 end;
-procedure TStickyWindows.RevealNative(const ID:string);
+function TStickyWindows.SwitchStackNative(const ID:string):Boolean;
+var Previous:TNoteEditorWindow; Layout:TEditorSnapshot;
 begin
+  Result:=False;
+  var Front:=FStore.ActivateStack(ID,'');
+  if (Front='') or (Front=ID) or not FWindows.TryGetValue(Front,Previous) or
+    (Previous.Session.Snapshot.State<>'open') then Exit;
+  PopupNative(Front,False);
+  Layout:=Previous.Session.Snapshot;
+  Previous.SetContextVisible(False);
+  if Layout.WindowWidth<=0 then Exit;
+
+  var Doc:=FStore.Get(ID);
+  try
+    var Width:=Doc.GetValue<Integer>('width');
+    var Height:=Doc.GetValue<Integer>('height');
+    if Doc.GetValue<Boolean>('collapsed',False) then begin
+      FStore.Collapse(ID,False,32,Doc.GetValue<Integer>('x'),Doc.GetValue<Integer>('y'),Width,Height,
+        {$IFDEF MACOS}True{$ELSE}False{$ENDIF});
+      Height:=Max(StickyMinHeight,Doc.GetValue<Integer>('expandedHeight',480));
+      if Doc.GetValue<Integer>('compactView',0)>0 then
+        Width:=Max(StickyMinWidth,Doc.GetValue<Integer>('expandedWidth',420));
+    end;
+    var Y:=Layout.WindowY;
+{$IFDEF MACOS}
+    Inc(Y,Layout.WindowHeight-Height);
+{$ENDIF}
+    FStore.Bounds(ID,Layout.WindowX,Y,Width,Height);
+    Result:=True;
+  finally Doc.Free;end;
+end;
+
+procedure TStickyWindows.RevealNative(const ID:string;Activate:Boolean);
+var Switched:Boolean;
+begin
+  Switched:=False;
   if ID<>'manager' then begin
+    Switched:=SwitchStackNative(ID);
     FStore.Options(ID,'',-1,1,-1,0);FManualReveals.AddOrSetValue(ID,True);
   end;
-  OpenNative(ID);
+  OpenNative(ID,Switched,Activate);
 end;
 procedure TStickyWindows.ResetPlacementNative(const ID:string);
 var Manager:TNoteEditorWindow; X,Y,Width,Height:Integer;
 begin
+  SwitchStackNative(ID);
   PopupNative(ID,False);
   FlushLayout(ID);
   X:=0;Y:=0;Width:=0;Height:=0;
@@ -204,6 +292,7 @@ end;
 procedure TStickyWindows.OpenNative(const ID:string;StoredBounds:Boolean;Activate:Boolean;ToolbarSettings:Boolean);
 var W:TNoteEditorWindow;D:TJSONObject;Token:string;
 begin
+  if (ID<>'manager') and not FStore.IsStackFront(ID) then Exit;
 {$IFDEF MSWINDOWS}
   // A finished WebView2 can still report an aborted old navigation. Give
   // reopened notes a fresh host/session so that callback cannot invalidate it.
@@ -214,6 +303,12 @@ begin
     FWindows.Add(ID, W);
     if ID <> 'manager' then begin
       var StickyID := ID;
+      W.OnPaperDrop := procedure begin Enqueue('B'+StickyID);end;
+      W.OnPaperDrag := procedure(Moving:Boolean) begin TrackStackDrop(StickyID,Moving);end;
+      W.OnTabDrop := procedure(Member:string) begin
+        TMonitor.Enter(FLock);
+        try OfferTabDetach(StickyID,Member);finally TMonitor.Exit(FLock);end;
+      end;
       W.OnDiscard := procedure(SessionToken: string)
         begin
           if SessionToken <> '' then Enqueue('X' + StickyID + ':' + SessionToken);
@@ -248,15 +343,15 @@ begin
   end;
   W.Show(Activate);
 end;
-function TStickyWindows.List:TJSONArray;
+function TStickyWindows.List(IncludeSources:Boolean):TJSONArray;
 var Env:TJSONObject;Allowed:Boolean;
 begin
-  Result:=FStore.List;Env:=FContext.Snapshot;
+  Result:=FStore.List(IncludeSources);Env:=FContext.Snapshot;
   TMonitor.Enter(FLock);
   try for var D in Result do begin
     var Policy:=D.GetValue<TJSONObject>('policy',nil);Allowed:=False;
     if Policy<>nil then try Allowed:=Allows(Policy,Env);except Allowed:=False;end;
-    TStickyNotes.SetValue(D as TJSONObject,'displayed',TJSONBool.Create(D.GetValue<Boolean>('visible',False) and (Allowed or FManualReveals.ContainsKey(D.GetValue<string>('id')))));
+    TStickyNotes.SetValue(D as TJSONObject,'displayed',TJSONBool.Create(D.GetValue<Boolean>('visible',False) and D.GetValue<Boolean>('stackFront',True) and (Allowed or FManualReveals.ContainsKey(D.GetValue<string>('id')))));
   end;finally TMonitor.Exit(FLock);Env.Free;end;
 end;
 {$IF Defined(MAILNOTES_STICKY_TEST)}
@@ -305,7 +400,7 @@ begin
         var Manual:=FManualReveals.ContainsKey(ID);
         if FWindows.TryGetValue(ID,W) and (W.Session.Snapshot.State='open') then begin
           W.SetContextAttached(not Manual and (Rule<>nil) and Rule.GetValue<Boolean>('enabled',False));
-          W.SetContextVisible(Manual or Allowed);
+          W.SetContextVisible(D.GetValue<Boolean>('stackFront',True) and (Manual or Allowed));
         end;
       finally TMonitor.Exit(FLock);end;
     end;
@@ -327,7 +422,7 @@ begin
     FStore.Options(R.ID,'',-1,1);
     TMonitor.Enter(FLock);
     try
-      if not FWindows.TryGetValue(R.ID,W) or (W.Session.Snapshot.State<>'open') then OpenNative(R.ID,False,False);
+      if not FWindows.TryGetValue(R.ID,W) or (W.Session.Snapshot.State<>'open') or not FStore.IsStackFront(R.ID) then RevealNative(R.ID,False);
       if FWindows.TryGetValue(R.ID,W) then begin
         var Policy:=FStore.Policy(R.ID);
         try
@@ -347,6 +442,208 @@ begin
 end;
 procedure TStickyWindows.Open(const ID:string);
 begin if ID<>'manager' then FStore.Options(ID,'',-1,1,-1,0);Enqueue('O'+ID);end;
+procedure TStickyWindows.StackSelect(const ID,Target:string);
+begin
+  if (ID='manager') or (Target='') or (Target.Contains(':')) then raise EStickyConflict.Create('sticky_stack_invalid');
+  Enqueue('S'+ID+':'+Target);
+end;
+
+procedure TStickyWindows.TrackStackDrop(const ID:string;Moving:Boolean);
+var Window:TNoteEditorWindow;Target:string;SourceStacked:Boolean;
+begin
+  if not Moving then begin
+    if FHoverSource<>ID then Exit;
+    if FWindows.TryGetValue(FHoverTarget,Window) then Window.SetStackDragHint('');
+    if FWindows.TryGetValue(ID,Window) then begin
+      Window.SetStackDragHint('');
+      Window.SetStackCursor(0,False);
+    end;
+    FHoverSource:='';FHoverTarget:='';FHoverZones.Clear;
+    Exit;
+  end;
+  if FHoverSource<>ID then begin
+    if FHoverSource<>'' then TrackStackDrop(FHoverSource,False);
+    FHoverSource:=ID;
+    FHoverCheck:=0;
+    var Source:=FStore.StackView(ID);
+    SourceStacked:=Source<>nil;
+    Source.Free;
+    for var Entry in FWindows do begin
+      if (Entry.Key=ID) or (Entry.Key='manager') or not Entry.Value.VisibleOnCurrentDesktop then Continue;
+      var Stack:=FStore.StackView(Entry.Key);
+      try
+        if SourceStacked and (Stack=nil) then Continue;
+        var Zone:=0;
+        if Stack<>nil then begin
+          Zone:=1;
+          if Stack.GetValue<Boolean>('fanned',False) then Zone:=2;
+        end;
+        FHoverZones.Add(Entry.Key,Zone);
+      finally Stack.Free;end;
+    end;
+  end;
+  if TThread.GetTickCount64-FHoverCheck<45 then Exit;
+  FHoverCheck:=TThread.GetTickCount64;
+  Target:='';
+  for var Entry in FHoverZones do
+    if FWindows.TryGetValue(Entry.Key,Window) and Window.CursorOnStackTarget(Entry.Value>0,Entry.Value=2) then begin
+      Target:=Entry.Key;
+      Break;
+    end;
+  if FWindows.TryGetValue(ID,Window) then begin
+    if Target<>'' then Window.SetStackCursor(1,True) else Window.SetStackCursor(0,True);
+  end;
+  if Target=FHoverTarget then Exit;
+  if FWindows.TryGetValue(ID,Window) then begin
+    if Target<>'' then Window.SetStackDragHint('join-source')
+    else Window.SetStackDragHint('');
+  end;
+  if FWindows.TryGetValue(FHoverTarget,Window) then Window.SetStackDragHint('');
+  FHoverTarget:=Target;
+  if FWindows.TryGetValue(Target,Window) then Window.SetStackDragHint('target');
+end;
+
+procedure TStickyWindows.OfferStackDrop(const ID:string);
+begin
+  FDropExpires:=0;
+  var Source:=FStore.StackView(ID);
+  var SourceCount:=1;
+  try
+    if Source<>nil then SourceCount:=Source.GetValue<TJSONArray>('members').Count;
+  finally Source.Free;end;
+  for var Entry in FWindows do begin
+    if (Entry.Key=ID) or (Entry.Key='manager') or not Entry.Value.VisibleOnCurrentDesktop then Continue;
+    var Target:=FStore.StackView(Entry.Key);
+    try
+      if (SourceCount>1) and (Target=nil) then Continue;
+      var Fanned:=False;
+      var TargetCount:=1;
+      if Target<>nil then begin
+        Fanned:=Target.GetValue<Boolean>('fanned',False);
+        TargetCount:=Target.GetValue<TJSONArray>('members').Count;
+      end;
+      if Entry.Value.CursorOnStackTarget(Target<>nil,Fanned) then begin
+        FDropSource:=ID;
+        FDropTarget:=Entry.Key;
+        FDropSourceCount:=SourceCount;
+        FDropTargetCount:=TargetCount;
+        FDropDetach:=False;
+        FDropAwaitSave:=False;
+        Entry.Value.Show(True);
+        Inc(FDropRevision);
+        FDropExpires:=IncSecond(Now,45);
+        Exit;
+      end;
+    finally Target.Free;end;
+  end;
+end;
+
+procedure TStickyWindows.OfferTabDetach(const ID,Member:string);
+var Window:TNoteEditorWindow;
+begin
+  if not FWindows.TryGetValue(ID,Window) then Exit;
+  var Stack:=FStore.StackView(ID);
+  if Stack=nil then Exit;
+  try
+    if (Stack.GetValue<string>('front')<>ID) or
+      (FDropDetach and (FDropSource=ID) and (FDropTarget=Member) and (Now<FDropExpires)) then Exit;
+    for var Tab in Stack.GetValue<TJSONArray>('members') do
+      if Tab.GetValue<string>('id')=Member then begin
+        FDropSource:=ID;
+        FDropTarget:=Member;
+        FDropPosition:=TNoteEditorWindow.CursorDropPosition;
+        FDropDetach:=True;
+        FDropAwaitSave:=False;
+        Inc(FDropRevision);
+        FDropExpires:=IncSecond(Now,45);
+        Exit;
+      end;
+  finally Stack.Free;end;
+end;
+
+procedure TStickyWindows.StackDropState(const ID:string;Response:TJSONObject);
+begin
+  TMonitor.Enter(FLock);
+  try
+    if Now>=FDropExpires then Exit;
+    if FDropAwaitSave then begin
+      if ID=FDropSource then Response.AddPair('stackDropSave',TJSONNumber.Create(FDropRevision));
+      Exit;
+    end;
+    var Host:=FDropTarget;
+    var Related:=FDropSource;
+    if FDropDetach then begin Host:=FDropSource;Related:=FDropTarget;end;
+    if ID<>Host then Exit;
+    var Note:=FStore.Get(Related);
+    try
+      Response.AddPair('stackDrop',TJSONObject.Create.AddPair('revision',TJSONNumber.Create(FDropRevision))
+        .AddPair('title',Note.GetValue<string>('title','')).AddPair('detach',TJSONBool.Create(FDropDetach))
+        .AddPair('skipConfirmation',TJSONBool.Create(TAppPaths.SkipStackConfirmation(FDropDetach)))
+        .AddPair('sourceCount',TJSONNumber.Create(FDropSourceCount)).AddPair('targetCount',TJSONNumber.Create(FDropTargetCount)));
+    finally Note.Free;end;
+  finally TMonitor.Exit(FLock);end;
+end;
+
+procedure TStickyWindows.ResolveStackDrop(const ID:string;Revision:Integer;Accept,SkipConfirmation:Boolean);
+begin
+  TMonitor.Enter(FLock);
+  try
+    var Host:=FDropTarget;
+    if FDropDetach then Host:=FDropSource;
+    if (Host<>ID) or (FDropRevision<>Revision) or (Now>=FDropExpires) or FDropAwaitSave then
+      raise EStickyConflict.Create('sticky_stack_invalid');
+    if Accept and SkipConfirmation then TAppPaths.SetSkipStackConfirmation(FDropDetach,True);
+    if Accept and not FDropDetach then begin
+      FDropAwaitSave:=True;
+      FDropExpires:=IncSecond(Now,15);
+      Exit;
+    end;
+    FDropExpires:=0;
+    if Accept then DetachStackTab(ID,FDropTarget,True);
+  finally TMonitor.Exit(FLock);end;
+end;
+
+procedure TStickyWindows.CompleteStackDrop(const ID:string;Revision:Integer;Saved:Boolean);
+begin
+  TMonitor.Enter(FLock);
+  try
+    if not FDropAwaitSave or (ID<>FDropSource) or (Revision<>FDropRevision) or (Now>=FDropExpires) then
+      raise EStickyConflict.Create('sticky_stack_invalid');
+    FDropExpires:=0;
+    FDropAwaitSave:=False;
+    if Saved then FStore.DropIntoStack(FDropTarget,ID,FDropTargetCount,FDropSourceCount);
+  finally TMonitor.Exit(FLock);end;
+  if Saved then Enqueue('G');
+end;
+
+procedure TStickyWindows.RequestTabDetach(const ID,Member:string);
+begin
+  if (ID='manager') or (Length(Member)<>36) or Member.Contains(':') then raise EStickyConflict.Create('sticky_stack_invalid');
+{$IFDEF MSWINDOWS}
+  TMonitor.Enter(FLock);
+  try OfferTabDetach(ID,Member);finally TMonitor.Exit(FLock);end;
+{$ELSE}
+  Enqueue('b'+ID+':'+Member);
+{$ENDIF}
+end;
+
+procedure TStickyWindows.DetachStackTab(const Front,Member:string;AtDrop:Boolean);
+begin
+  FStore.DetachStackMember(Front,Member);
+  if AtDrop and (FDropPosition.WorkWidth>0) and (FDropPosition.WorkHeight>0) then begin
+    FStore.ResetPlacement(Member,FDropPosition.WorkX,FDropPosition.WorkY,
+      FDropPosition.WorkWidth,FDropPosition.WorkHeight,True,FDropPosition.X,FDropPosition.Y);
+    Enqueue('Y'+Member);
+  end else ResetPlacement(Member);
+  Enqueue('G');
+end;
+
+procedure TStickyWindows.StackMembership(const IDs:TArray<string>;Join:Boolean);
+begin
+  FStore.ChangeStacks(IDs,Join);
+  Enqueue('G');
+end;
+
 procedure TStickyWindows.ResetPlacement(const ID:string);
 begin
   FStore.Get(ID).Free;
@@ -399,7 +696,7 @@ end;
 procedure TStickyWindows.Collapse(const ID,Token:string;Collapsed:Boolean;Height,CompactView:Integer);
 begin
   if Snapshot(ID,Token).State<>'open' then raise EStickyConflict.Create(RSStickyWindowsDasFensterIstGeschlossen);
-  if (ID='manager') or (Height<32) or (Height>120) or (CompactView<0) or (CompactView>2) or ((CompactView>0) and not Collapsed) then raise Exception.Create(RSStickyWindowsUngueltigeHaftnotizgroesse);
+  if (ID='manager') or (Height<32) or (Height>120) or (CompactView<0) or (CompactView>3) or ((CompactView>0) and not Collapsed) then raise Exception.Create(RSStickyWindowsUngueltigeHaftnotizgroesse);
   Enqueue('C'+IntToStr(Ord(Collapsed))+IntToStr(CompactView)+IntToStr(Height)+':'+ID);
 end;
 procedure TStickyWindows.CollapseNative(const ID:string;Collapsed:Boolean;Height,CompactView:Integer);
@@ -458,7 +755,7 @@ end;
 procedure TStickyWindows.Restore;
 var A:TJSONArray;
 begin
-  A:=FStore.List;try for var D in A do if D.GetValue<Boolean>('visible') then Enqueue('R'+D.GetValue<string>('id'));finally A.Free;end;
+  A:=FStore.List;try for var D in A do if D.GetValue<Boolean>('visible') and D.GetValue<Boolean>('stackFront',True) then Enqueue('R'+D.GetValue<string>('id'));finally A.Free;end;
 end;
 function TStickyWindows.Snapshot(const ID,Token:string):TEditorSnapshot;
 var W:TNoteEditorWindow;
@@ -483,12 +780,29 @@ begin
   Enqueue('H'+ID);
 end;
 procedure TStickyWindows.Remove(const ID:string);
-var W:TNoteEditorWindow;S:TEditorSnapshot;
+var W:TNoteEditorWindow;S:TEditorSnapshot; Successor:string;
 begin
+  var Stack:=FStore.StackView(ID);
+  try
+    if (Stack<>nil) and (Stack.GetValue<string>('front')=ID) then begin
+      var Doc:=FStore.Get(ID);
+      try
+        if Doc.GetValue<Boolean>('visible',False) then
+          for var Member in Stack.GetValue<TJSONArray>('members') do begin
+            var MemberID:=Member.GetValue<string>('id');
+            if MemberID<>ID then begin Successor:=MemberID;Break;end;
+          end;
+      finally Doc.Free;end;
+    end;
+  finally Stack.Free;end;
   FStore.Delete(ID);
+  if Successor<>'' then begin
+    try FStore.Options(Successor,'',-1,1);except on E:Exception do TMNDiagnostics.Error('StickyNotes',E.Message);end;
+  end;
   TMonitor.Enter(FLock);try FManualReveals.Remove(ID);finally TMonitor.Exit(FLock);end;
   TMonitor.Enter(FLock);try FPopupLayouts.Remove(ID);if FWindows.TryGetValue(ID,W) then begin S:=W.Session.Snapshot;W.Session.Close(S.Token);end;finally TMonitor.Exit(FLock);end;
   Enqueue('H'+ID);
+  Enqueue('G');
 end;
 procedure TStickyWindows.Ready(const ID,Token:string);
 begin Snapshot(ID,Token);TMonitor.Enter(FLock);try FWindows[ID].Session.MarkReady(Token);finally TMonitor.Exit(FLock);end;end;

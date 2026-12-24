@@ -1385,6 +1385,23 @@ var Origin,Scheme,ID,Token,Path,Body,Color:string;Doc,Payload,Response:TJSONObje
     S:=FStickyWindows.Snapshot(ID,Token);
     if S.State<>'open' then raise EStickyConflict.Create(RSHttpServerDasHaftnotizfensterIstGeschlossen);
   end;
+  procedure AppendMetadata(Note:TJSONObject);
+  var Tags,Persons:TJSONArray;Source:string;
+  begin
+    Source:=Note.GetValue<string>('sourceMailId','');
+    Note.RemovePair('sourceMailId').Free;
+    Tags:=TJSONArray.Create;Note.AddPair('tags',Tags);
+    Persons:=TJSONArray.Create;Note.AddPair('persons',Persons);
+    if Source='' then Exit;
+    var NoteTags:=FDatabase.GetNoteTags(Source);
+    try
+      for var Tag in NoteTags do Tags.AddElement(TJSONObject.Create.AddPair('key',Tag.NormalizedName).AddPair('label',Tag.Name));
+    finally NoteTags.Free;end;
+    var NotePersons:=FDatabase.GetNotePersons(Source);
+    try
+      for var Person in NotePersons do Persons.AddElement(TJSONObject.Create.AddPair('key',Person.NormalizedName).AddPair('label',Person.Name));
+    finally NotePersons.Free;end;
+  end;
 begin
   TMonitor.Enter(FDatabaseLock);
   try
@@ -1421,7 +1438,14 @@ begin
         finally Env.Free;end;Exit;
       end;
       if SameText(Path,'/sticky/list') and SameText(ARequestInfo.Command,'GET') then begin
-        Value:=FStickyWindows.List;try SendJson(AResponseInfo,'{"notes":'+Value.ToJSON+'}');finally Value.Free;end;Exit;
+        var IncludeMetadata:=(ID='manager') and (P('metadata')='1');
+        if IncludeMetadata then NeedSession;
+        var Notes:=FStickyWindows.List(IncludeMetadata);
+        try
+          if IncludeMetadata then for var Note in Notes do AppendMetadata(Note as TJSONObject);
+          SendJson(AResponseInfo,'{"notes":'+Notes.ToJSON+'}');
+        finally Notes.Free;end;
+        Exit;
       end;
       if SameText(Path,'/sticky/manage') and SameText(ARequestInfo.Command,'POST') then begin OpenStickyManager;SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       if SameText(Path,'/sticky/open') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Open(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
@@ -1429,6 +1453,53 @@ begin
       if ID='' then raise Exception.Create(RSHttpServerHaftnotizFehlt);
       if SameText(Path,'/sticky/close') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Hide(ID,Token);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
       NeedSession;
+      if (Path='/sticky/stack/reset-confirmations') and (ARequestInfo.Command='POST') then begin
+        if ID<>'manager' then raise EStickyConflict.Create('sticky_stack_invalid');
+        TAppPaths.SetSkipStackConfirmation(False,False);
+        TAppPaths.SetSkipStackConfirmation(True,False);
+        SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
+      if (Path='/sticky/stack/membership') and (ARequestInfo.Command='POST') then begin
+        if (ID<>'manager') or ((P('join')<>'0') and (P('join')<>'1')) then
+          raise EStickyConflict.Create('sticky_stack_invalid');
+        var IDs:=P('noteIds').Split([',']);
+        FStickyWindows.StackMembership(IDs,P('join')='1');
+        SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
+      if (Path='/sticky/stack/select') and (ARequestInfo.Command='POST') then begin
+        FStickyWindows.StackSelect(ID,P('noteId'));
+        SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
+      if (Path='/sticky/stack/drop') and (ARequestInfo.Command='POST') then begin
+        if (ID='manager') or ((P('accept')<>'0') and (P('accept')<>'1')) then raise EStickyConflict.Create('sticky_stack_invalid');
+        FStickyWindows.ResolveStackDrop(ID,StrToInt(P('revision')),P('accept')='1',P('skipConfirmation')='1');
+        SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
+      if (Path='/sticky/stack/drop-saved') and (ARequestInfo.Command='POST') then begin
+        if (ID='manager') or ((P('saved')<>'0') and (P('saved')<>'1')) then raise EStickyConflict.Create('sticky_stack_invalid');
+        FStickyWindows.CompleteStackDrop(ID,StrToInt(P('revision')),P('saved')='1');
+        SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
+      if (Path='/sticky/stack/detach-offer') and (ARequestInfo.Command='POST') then begin
+        FStickyWindows.RequestTabDetach(ID,P('noteId'));
+        SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
+      if (Path='/sticky/stack/detach') and (ARequestInfo.Command='POST') then begin
+        if ID='manager' then raise EStickyConflict.Create('sticky_stack_invalid');
+        FStickyWindows.DetachStackTab(ID,P('noteId'));
+        SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
+      if (Path='/sticky/stack/reorder') and (ARequestInfo.Command='POST') then begin
+        if ID='manager' then raise EStickyConflict.Create('sticky_stack_invalid');
+        FStickyWindows.Store.ReorderStackMember(ID,P('noteId'),P('beforeId'));
+        SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
+      if (Path='/sticky/stack/fan') and (ARequestInfo.Command='POST') then begin
+        if (ID='manager') or ((P('fanned')<>'0') and (P('fanned')<>'1')) then
+          raise EStickyConflict.Create('sticky_stack_invalid');
+        FStickyWindows.Store.SetStackFan(ID,P('fanned')='1');
+        SendJson(AResponseInfo,'{"ok":true}');Exit;
+      end;
       if SameText(Path,'/sticky/reset-placement') and SameText(ARequestInfo.Command,'POST') then begin
         if ID<>'manager' then raise EStickyConflict.Create(RSHttpServerUngultigeHaftnotiz);
         FStickyWindows.ResetPlacement(P('noteId'));
@@ -1532,16 +1603,20 @@ begin
         FStickyWindows.Collapse(ID,Token,P('collapsed')='1',StrToInt(P('height')),StrToIntDef(P('compactView'),0));SendJson(AResponseInfo,'{"ok":true}');Exit;
       end;
       if SameText(Path,'/sticky/drag') and SameText(ARequestInfo.Command,'POST') then begin FStickyWindows.Drag(ID);SendJson(AResponseInfo,'{"ok":true}');Exit;end;
+      if (Path='/sticky/session') and (ARequestInfo.Command='GET') and (ID<>'manager') then
+        FStickyWindows.FlushLayout(ID);
       // Older prototype copies had no file-link field. Capture it once only.
       if (ID<>'manager') and (SameText(Path,'/sticky/session') or Path.StartsWith('/sticky/files')) then begin
         Doc:=FStickyWindows.Store.Get(ID);
-        try if Doc.GetValue('fileLinks')=nil then begin
-          TMonitor.Enter(FDatabaseLock);try FileLinks:=FDatabase.FileLinks(Doc.GetValue<string>('sourceMailId'));finally TMonitor.Exit(FDatabaseLock);end;
+        if Doc.GetValue('fileLinks')=nil then begin
+          FileLinks:=FDatabase.FileLinks(Doc.GetValue<string>('sourceMailId'));
           FStickyWindows.Store.EnsureFileLinks(ID,FileLinks);
-        end;finally Doc.Free;Doc:=nil;end;
+          FreeAndNil(Doc);
+          Doc:=FStickyWindows.Store.Get(ID);
+        end;
       end;
       if Path.StartsWith('/sticky/files') then begin
-        Doc:=FStickyWindows.Store.Get(ID);var Files:=Doc.GetValue<TJSONArray>('fileLinks');
+        var Files:=Doc.GetValue<TJSONArray>('fileLinks');
         if SameText(Path,'/sticky/files') and SameText(ARequestInfo.Command,'GET') then begin
           var A:=TJSONArray.Create;
           if Files<>nil then for var L in Files do A.AddElement(TJSONObject.Create.AddPair('id',L.GetValue<string>('id'))
@@ -1566,12 +1641,15 @@ begin
         SendJson(AResponseInfo,'{"error":"method_not_allowed"}',405);Exit;
       end;
       if SameText(Path,'/sticky/session') and SameText(ARequestInfo.Command,'GET') then begin
-        FStickyWindows.FlushLayout(ID);
-        if ID='manager' then begin SendJson(AResponseInfo,'{"closeRequested":'+LowerCase(BoolToStr(S.CloseRequested,True))+'}');Exit;end;
-        Doc:=FStickyWindows.Store.Get(ID);
+        if ID='manager' then begin
+          Response:=TJSONObject.Create.AddPair('supportsStacks',TJSONBool.Create(True))
+            .AddPair('closeRequested',TJSONBool.Create(S.CloseRequested))
+            .AddPair('stackConfirmationsSkipped',TJSONBool.Create(TAppPaths.SkipStackConfirmation(False) or TAppPaths.SkipStackConfirmation(True)));
+          SendJson(AResponseInfo,Response.ToJSON);Exit;
+        end;
         Response:=TJSONObject.Create.AddPair('state',S.State).AddPair('ready',TJSONBool.Create(S.Ready)).AddPair('closeRequested',TJSONBool.Create(S.CloseRequested))
           .AddPair('closeRevision',TJSONNumber.Create(S.CloseRevision)).AddPair('filesRevision',TJSONNumber.Create(S.FilesRevision)).AddPair('feedback',S.Feedback).AddPair('color',Doc.GetValue<string>('color'))
-          .AddPair('supportsAppearance',TJSONBool.Create(True)).AddPair('opacity',TJSONNumber.Create(Doc.GetValue<Integer>('opacity',100))).AddPair('ghost',TJSONBool.Create(Doc.GetValue<Boolean>('ghost',False))).AddPair('supportsNativeImages',TJSONBool.Create(True)).AddPair('supportsPolicies',TJSONBool.Create(True)).AddPair('supportsPopup',TJSONBool.Create(True)).AddPair('popupExpanded',TJSONBool.Create(FStickyWindows.PopupExpanded(ID))).AddPair('windowWidth',TJSONNumber.Create(S.WindowWidth)).AddPair('windowHeight',TJSONNumber.Create(S.WindowHeight)).AddPair('policy',FStickyWindows.Store.Policy(ID)).AddPair('supportsCollapse',TJSONBool.Create(True)).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('borderless',TJSONBool.Create(True)).AddPair('topmost',TJSONBool.Create(Doc.GetValue<Boolean>('topmost'))).AddPair('sourceMailId',Doc.GetValue<string>('sourceMailId'))
+          .AddPair('supportsAppearance',TJSONBool.Create(True)).AddPair('opacity',TJSONNumber.Create(Doc.GetValue<Integer>('opacity',100))).AddPair('ghost',TJSONBool.Create(Doc.GetValue<Boolean>('ghost',False))).AddPair('supportsNativeImages',TJSONBool.Create(True)).AddPair('supportsPolicies',TJSONBool.Create(True)).AddPair('supportsPopup',TJSONBool.Create(True)).AddPair('popupExpanded',TJSONBool.Create(FStickyWindows.PopupExpanded(ID))).AddPair('windowWidth',TJSONNumber.Create(S.WindowWidth)).AddPair('windowHeight',TJSONNumber.Create(S.WindowHeight)).AddPair('policy',TStickyNotes.PolicyFromDocument(Doc)).AddPair('supportsCollapse',TJSONBool.Create(True)).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('borderless',TJSONBool.Create(True)).AddPair('topmost',TJSONBool.Create(Doc.GetValue<Boolean>('topmost'))).AddPair('sourceMailId',Doc.GetValue<string>('sourceMailId'))
           .AddPair('supportsToolbarPreference',TJSONBool.Create(True)).AddPair('toolsPinned',TJSONBool.Create(Doc.GetValue<Boolean>('toolsPinned',True))).AddPair('supportsDeleteEffect',TJSONBool.Create(True)).AddPair('deleteEffect',TJSONBool.Create(FStickyWindows.DeleteEffectActive(ID))).AddPair('attentionRevision',TJSONNumber.Create(S.AttentionRevision))
           .AddPair('isLocked',TJSONBool.Create(Doc.GetValue<Boolean>('isLocked',False))).AddPair('modifiedAt',Doc.GetValue<string>('modifiedUtc',''))
           .AddPair('identity',TJSONObject.Create.AddPair('mailNotesId',ID).AddPair('messageId','sticky:'+ID).AddPair('itemId','').AddPair('conversationId','')
@@ -1579,6 +1657,9 @@ begin
         Response.AddPair('supportsNoteBacklinks', TJSONBool.Create(True)).AddPair('backlinksRevision',TJSONNumber.Create(FStickyWindows.Store.BacklinksRevision));
         Response.AddPair('supportsNoteLinks', TJSONBool.Create(True));
         Response.AddPair('supportsExchange', TJSONBool.Create(FExchange<>nil));
+        FStickyWindows.StackDropState(ID,Response);
+        var Stack:=FStickyWindows.Store.StackView(ID);
+        if Stack<>nil then Response.AddPair('stack',Stack);
         Response.AddPair('supportsTitleEditing', TJSONBool.Create(True));
         Response.AddPair('supportsTitleMarkup', TJSONBool.Create(True));
         Response.AddPair('compactView', TJSONNumber.Create(Doc.GetValue<Integer>('compactView',0)));

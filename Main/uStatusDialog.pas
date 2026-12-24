@@ -267,6 +267,7 @@ begin
     'Version: ' + TAppInfo.Version + sLineBreak +
     'Erstellt: ' + TAppInfo.BuildTimeText + sLineBreak +
     'Idea & written by Gerhard Waldhelm  © Copyright 2026' + sLineBreak +
+    AISupportCredit + sLineBreak +
     'Plattform: ' + TAppInfo.PlatformName + ' (x64)' + sLineBreak +
     'HTTP-Server: Port 48571 – OK' + sLineBreak +
     'SQLite: ' + DatabaseStatusText + sLineBreak +
@@ -471,6 +472,7 @@ begin
   AddStatic(WindowHandle, TAppInfo.BuildTimeText, 175, 228, 250, 20);
   AddStatic(WindowHandle, 'Idea & written by Gerhard Waldhelm  © Copyright 2026', 175, 251, 520, 18,
     SS_LEFT or SS_NOPREFIX, FontCopyright);
+  AddStatic(WindowHandle, AISupportCredit, 175, 270, 520, 18, SS_LEFT or SS_NOPREFIX, FontCopyright);
 
   AddStatic(WindowHandle, RSStatusDialogAutostart, 56, 196, 130, 22);
   AddStatic(WindowHandle, AutostartStatusText, 175, 196, 160, 22, SS_LEFT, 0, ID_STATUS_AUTOSTART);

@@ -1,11 +1,65 @@
 program StickyNotesTests;
 {$APPTYPE CONSOLE}
-uses System.SysUtils,System.IOUtils,System.JSON,System.NetEncoding,uNote,uDatabase,uStickyNotes;
+uses System.SysUtils,System.IOUtils,System.JSON,System.NetEncoding,uNote,uDatabase,uStickyNotes,uAppPaths;
 procedure Check(Value:Boolean;const Message:string);
 begin if not Value then raise Exception.Create(Message);end;
+procedure CheckNumberedStacks;
+var Store:TStickyNotes;Root:string;First,Second,Third,Fourth:string;
+  function NewStack(Expected:Integer):string;
+  begin
+    Result:=Store.CreateBlank;
+    Store.DropIntoStack(Result,Store.CreateBlank);
+    var View:=Store.StackView(Result);
+    try Check(View.GetValue<Integer>('number')=Expected,'First free stack number');
+    finally View.Free;end;
+  end;
+begin
+  Root:=TPath.Combine(TPath.GetTempPath,'MailNotes-Stack-Numbers-'+TGUID.NewGuid.ToString);
+  Store:=TStickyNotes.Create(Root);
+  try
+    First:=NewStack(1);Second:=NewStack(2);Third:=NewStack(3);Fourth:=NewStack(4);
+    var Fifth:=NewStack(5);
+    Store.Delete(Second);Store.Delete(Third);Store.Delete(Fifth);
+    Store.Free;Store:=nil;Store:=TStickyNotes.Create(Root);
+    Second:=NewStack(2);NewStack(3);NewStack(5);
+    Store.DropIntoStack(Fourth,Second);
+    var Joined:=Store.StackView(Fourth);
+    var FirstMember,LastMember:string;
+    try
+      var Members:=Joined.GetValue<TJSONArray>('members');
+      FirstMember:=Members.Items[0].GetValue<string>('id');
+      LastMember:=Members.Items[Members.Count-1].GetValue<string>('id');
+    finally Joined.Free;end;
+    Store.ReorderStackMember(Fourth,LastMember,FirstMember);
+    Store.Free;Store:=nil;Store:=TStickyNotes.Create(Root);
+    Joined:=Store.StackView(Fourth);
+    try
+      Check(Joined.GetValue<TJSONArray>('members').Items[0].GetValue<string>('id')=LastMember,'Manual order persists after reload');
+      Check(Joined.GetValue<string>('front')=Fourth,'Manual sort leaves active note unchanged');
+    finally Joined.Free;end;
+
+    var View:=Store.StackView(Fourth);
+    try Check(View.GetValue<Integer>('number')=4,'Merged stack keeps target number');
+    finally View.Free;end;
+    NewStack(2);
+    View:=Store.StackView(First);
+    try Check(View.GetValue<Integer>('number')=1,'Unaffected stack keeps its number after restart');
+    finally View.Free;end;
+  finally Store.Free;TDirectory.Delete(Root,True);end;
+end;
+
 var Root,ID,ImageID,Before:string;Store:TStickyNotes;N:TNote;Images:TArray<TNoteImage>;D,P,R:TJSONObject;Failed:Boolean;
 begin
  try
+  Check(not TAppPaths.SkipStackConfirmation(False),'Join confirmation defaults to enabled');
+  Check(not TAppPaths.SkipStackConfirmation(True),'Detach confirmation defaults to enabled');
+  TAppPaths.SetSkipStackConfirmation(False,True);
+  Check(TAppPaths.SkipStackConfirmation(False) and not TAppPaths.SkipStackConfirmation(True),'Join preference is saved independently');
+  TAppPaths.SetSkipStackConfirmation(True,True);
+  TAppPaths.SetSkipStackConfirmation(False,False);
+  Check(not TAppPaths.SkipStackConfirmation(False) and TAppPaths.SkipStackConfirmation(True),'Detach preference is saved independently');
+  TAppPaths.SetSkipStackConfirmation(True,False);
+  CheckNumberedStacks;
   Root:=TPath.Combine(TPath.GetTempPath,'MailNotes-Sticky-'+TGUID.NewGuid.ToString);Store:=TStickyNotes.Create(Root);N:=TNote.Create;
   try
     ImageID:='51cab944-0920-4f5e-a5e7-34672f3a01d1';N.MailNotesID:='cf4930e6-8886-443a-bf58-5c918392db17';N.Subject:='Original mail';N.MailboxAddress:='test@example.invalid';
@@ -86,6 +140,76 @@ begin
     var BlankID := Store.CreateBlank;
     var SecondID := Store.CreateBlank;
     Check(BlankID <> SecondID, 'Each free sticky note has its own ID');
+    var ThirdID:=Store.CreateBlank;
+    Store.DropIntoStack(BlankID,SecondID);
+    Store.DropIntoStack(BlankID,ThirdID);
+    Store.DetachStackMember(BlankID,ThirdID);
+    Store.DropIntoStack(BlankID,ThirdID);
+    Check(Store.IsStackFront(BlankID) and not Store.IsStackFront(SecondID),'Only one stack front');
+    var DropSample:=Store.CreateBlank;
+    Store.Bounds(DropSample,100,100,1400,1000);
+    Store.ResetPlacement(DropSample,-900,40,900,650,True,-15,75);
+    D:=Store.Get(DropSample);
+    try
+      Check((D.GetValue<Integer>('width')=900) and (D.GetValue<Integer>('height')=650),'Oversized detached note shrinks to the work area');
+      Check((D.GetValue<Integer>('x')=-900) and (D.GetValue<Integer>('y')=40),'Oversized detached note fits a monitor with negative origin');
+    finally D.Free;end;
+    Store.Bounds(DropSample,100,100,300,220);
+    Store.ResetPlacement(DropSample,0,0,1000,800,True,915,700);
+    D:=Store.Get(DropSample);
+    try
+      Check(D.GetValue<Integer>('x')=700,'Detached note is clamped at the right edge');
+{$IFDEF MACOS}
+      Check(D.GetValue<Integer>('y')=480,'Mac uses the cursor as top edge');
+{$ELSE}
+      Check(D.GetValue<Integer>('y')=580,'Windows clamps the top edge at the bottom of the work area');
+{$ENDIF}
+    finally D.Free;end;
+    Store.Delete(DropSample);
+    var FourthID:=Store.CreateBlank;
+    var FifthID:=Store.CreateBlank;
+    Store.DropIntoStack(FourthID,FifthID);
+    Store.ActivateStack(FifthID,FourthID);
+    Store.DropIntoStack(BlankID,FifthID,3,2);
+    D:=Store.StackView(BlankID);
+    try
+      var Members:=D.GetValue<TJSONArray>('members');
+      Check(Members.Count=5,'Merging 3 and 2 produces a stack of 5');
+      Check(Members.Items[3].GetValue<string>('id')=FourthID,'Source order survives even when its second member was active');
+      Check(Members.Items[4].GetValue<string>('id')=FifthID,'Source member order');
+      Check(D.GetValue<string>('front')=BlankID,'Target remains active');
+    finally D.Free;end;
+    Store.Delete(FourthID);
+    Store.Delete(FifthID);
+
+    Check(Store.ActivateStack(SecondID,BlankID)=BlankID,'Stack switch returns the previous front');
+    Store.SetStackFan(SecondID,True);
+    Store.Free;Store:=TStickyNotes.Create(Root);
+    D:=Store.StackView(SecondID);
+    try
+      Check(D.GetValue<Boolean>('fanned') and (D.GetValue<string>('front')=SecondID),'Stack mode and front persist');
+      Check(D.GetValue<TJSONArray>('members').Count=3,'All members retained');
+    finally D.Free;end;
+    Store.Rename(ThirdID,'Updated stack title');
+    D:=Store.StackView(SecondID);
+    try
+      Check(D.GetValue<TJSONArray>('members').Items[2].GetValue<string>('title')='Updated stack title','Cached stack title updates after rename');
+    finally D.Free;end;
+    var SnapshotDir:=Root+'-stack-backup';
+    try
+      Store.ExportSnapshot(SnapshotDir);
+      Store.Delete(SecondID);
+      Check(Store.IsStackFront(BlankID),'Deleting the front selects the next member');
+      Store.ReplaceSnapshot(SnapshotDir,procedure begin end);
+      Check(Store.IsStackFront(SecondID),'Backup restores the stack front');
+      Store.ChangeStacks([SecondID,ThirdID],False);
+      Check(Store.StackView(BlankID)=nil,'Detaching leaves individual notes intact');
+      Store.Get(SecondID).Free;
+      Store.Get(ThirdID).Free;
+    finally
+      if TDirectory.Exists(SnapshotDir) then TDirectory.Delete(SnapshotDir,True);
+      Store.Delete(ThirdID);
+    end;
     D := Store.Get(BlankID);
     try
       Check(D.GetValue<string>('sourceMailId') = '', 'Free sticky has no source message');

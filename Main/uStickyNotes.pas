@@ -6,6 +6,10 @@ type
   TStickyNotes=class
   private
     FRoot:string;FLock:TObject;FBacklinksRevision:Int64;
+    FStackPreviews:TObjectDictionary<string,TJSONObject>;
+    function ReadStacks:TJSONArray;
+    procedure WriteStacks(Stacks:TJSONArray);
+    class function FindStack(Stacks:TJSONArray;const ID:string):TJSONObject;static;
     function Folder(const ID:string):string;
     procedure WriteDocument(const ID:string;Doc:TJSONObject);
     function ReadDocument(const ID:string):TJSONObject;
@@ -26,16 +30,27 @@ type
     function Rename(const ID, NewTitle: string; const Markup: string = ''): string;
     function CopyNote(Note:TNote;const Images:TArray<TNoteImage>;const Color:string;const FileLinks:TArray<TNoteFileLink>=nil):string;
     function Get(const ID:string):TJSONObject;
-    function List:TJSONArray;
+    function List(IncludeSources:Boolean=False):TJSONArray;
+    function StackView(const ID:string):TJSONObject;
+    function IsStackFront(const ID:string):Boolean;
+    function ActivateStack(const ID,Source:string):string;
+    procedure SetStackFan(const ID:string;Fanned:Boolean);
+    procedure ChangeStacks(const IDs:TArray<string>;Join:Boolean);
+    procedure DropIntoStack(const Target,Source:string;ExpectedTarget:Integer=0;ExpectedSource:Integer=0);
+    procedure DetachStackMember(const Front,Member:string);
+    procedure ReorderStackMember(const Front,Member,BeforeMember:string);
+
     function Save(const ID:string;Payload:TJSONObject):TJSONObject;
     function Policy(const ID:string):TJSONObject;
+    class function PolicyFromDocument(Doc:TJSONObject):TJSONObject;static;
     procedure SetContext(const ID:string;Rule:TJSONObject);
     procedure SetReminder(const ID,UTC,Expected:string;CheckExpected:Boolean=True);
     function ClaimDue(const NowUTC:string):TArray<TStickyReminder>;
     procedure RetryReminder(const ID,Expected:string);
     procedure Options(const ID,Color:string;Topmost,Visible:Integer;Opacity:Integer=-1;Ghost:Integer=-1;ToolsPinned:Integer=-1);
     procedure Collapse(const ID:string;Collapsed:Boolean;HeaderHeight,X,Y,Width,Height:Integer;TopAnchored:Boolean;CompactView:Integer=0);
-    procedure ResetPlacement(const ID:string; X,Y,WorkWidth,WorkHeight:Integer);
+    procedure ResetPlacement(const ID:string; X,Y,WorkWidth,WorkHeight:Integer;
+      const AtDrop:Boolean=False; DropX:Integer=0; DropY:Integer=0);
     procedure Bounds(const ID:string;X,Y,Width,Height:Integer);
     function Image(const ID,ImageID:string):TNoteImage;
     procedure EnsureFileLinks(const ID:string;const Links:TArray<TNoteFileLink>);
@@ -51,7 +66,7 @@ type
     property Root:string read FRoot;
   end;
 implementation
-uses uNoteLockSettings,uAppInfo,uAgentText, uDiagnostics,System.StrUtils,System.IOUtils,System.DateUtils,System.RegularExpressions,System.NetEncoding,System.Hash,
+uses uNoteLockSettings,uAppInfo,uAgentText, uDiagnostics,System.StrUtils,System.IOUtils,System.DateUtils,System.RegularExpressions,System.NetEncoding,System.Hash,System.Math,
 {$IFDEF MSWINDOWS}Winapi.Windows{$ELSE}Posix.Stdio{$ENDIF};
 function NewID:string;
 begin Result:=LowerCase(TGUID.NewGuid.ToString).Replace('{','').Replace('}','');end;
@@ -60,9 +75,9 @@ begin Result:=TRegEx.IsMatch(ID,'\A[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0
 function Stamp:string;
 begin Result:=DateToISO8601(TTimeZone.Local.ToUniversalTime(Now),True);end;
 constructor TStickyNotes.Create(const Root:string);
-begin inherited Create;FRoot:=TPath.GetFullPath(Root);FLock:=TObject.Create;TDirectory.CreateDirectory(FRoot);end;
+begin inherited Create;FRoot:=TPath.GetFullPath(Root);FLock:=TObject.Create;FStackPreviews:=TObjectDictionary<string,TJSONObject>.Create([doOwnsValues]);TDirectory.CreateDirectory(FRoot);end;
 destructor TStickyNotes.Destroy;
-begin FLock.Free;inherited;end;
+begin FStackPreviews.Free;FLock.Free;inherited;end;
 class function TStickyNotes.ValidColor(const Color:string):Boolean;
 begin Result:=MatchText(Color,['cream','white','gray','mint','blue','lavender','rose','apricot']);end;
 class procedure TStickyNotes.SetValue(Doc:TJSONObject;const Key:string;Value:TJSONValue);
@@ -99,12 +114,12 @@ begin
     end;
   end;
 end;
-procedure TStickyNotes.WriteDocument(const ID:string;Doc:TJSONObject);
-var Target,Temp:string;
+procedure WriteStickyJSON(const Target:string;Value:TJSONValue);
+var Temp:string;
 begin
-  Target:=TPath.Combine(Folder(ID),'note.json');Temp:=Target+'.'+NewID+'.tmp';
+  Temp:=Target+'.'+NewID+'.tmp';
   try
-    TFile.WriteAllText(Temp,Doc.ToJSON,TEncoding.UTF8);
+    TFile.WriteAllText(Temp,Value.ToJSON,TEncoding.UTF8);
 {$IFDEF MSWINDOWS}
     if not MoveFileEx(PChar(Temp),PChar(Target),MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then RaiseLastOSError;
 {$ELSE}
@@ -112,6 +127,295 @@ begin
 {$ENDIF}
   finally if TFile.Exists(Temp) then TFile.Delete(Temp);end;
 end;
+
+procedure TStickyNotes.WriteDocument(const ID:string;Doc:TJSONObject);
+begin
+  WriteStickyJSON(TPath.Combine(Folder(ID),'note.json'),Doc);
+  FStackPreviews.Remove(ID);
+end;
+
+function LoadStacks(const Directory:string):TJSONArray;
+var FileName:string;Value:TJSONValue;
+begin
+  FileName:=TPath.Combine(Directory,'stacks.json');
+  if not TFile.Exists(FileName) then Exit(TJSONArray.Create);
+  Value:=TJSONObject.ParseJSONValue(TFile.ReadAllText(FileName,TEncoding.UTF8));
+  if Value is TJSONArray then Exit(TJSONArray(Value));
+  Value.Free;
+  raise EStickyConflict.Create('sticky_stack_invalid');
+end;
+
+function AssignStackNumbers(Stacks:TJSONArray):Boolean;
+var Used:TDictionary<Integer,Boolean>;Unnumbered:TList<TJSONObject>;Next:Integer;
+begin
+  Used:=TDictionary<Integer,Boolean>.Create;
+  Unnumbered:=TList<TJSONObject>.Create;
+  try
+    for var Entry in Stacks do begin
+      var Number:=Entry.GetValue<Integer>('number',0);
+      if (Number<1) or Used.ContainsKey(Number) then Unnumbered.Add(Entry as TJSONObject)
+      else Used.Add(Number,True);
+    end;
+    Result:=Unnumbered.Count>0;
+    Next:=1;
+    for var Stack in Unnumbered do begin
+      while Used.ContainsKey(Next) do Inc(Next);
+      TStickyNotes.SetValue(Stack,'number',TJSONNumber.Create(Next));
+      Inc(Next);
+    end;
+  finally Unnumbered.Free;Used.Free;end;
+end;
+
+function TStickyNotes.ReadStacks:TJSONArray;
+begin
+  Result:=LoadStacks(FRoot);
+  try
+    if AssignStackNumbers(Result) then WriteStickyJSON(TPath.Combine(FRoot,'stacks.json'),Result);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+procedure TStickyNotes.WriteStacks(Stacks:TJSONArray);
+begin
+  AssignStackNumbers(Stacks);
+  WriteStickyJSON(TPath.Combine(FRoot,'stacks.json'),Stacks);
+end;
+
+class function TStickyNotes.FindStack(Stacks:TJSONArray;const ID:string):TJSONObject;
+begin
+  for var Stack in Stacks do
+    for var Member in Stack.GetValue<TJSONArray>('members') do
+      if Member.Value=ID then Exit(Stack as TJSONObject);
+  Result:=nil;
+end;
+
+function StackFront(Stack:TJSONObject;const Directory:string):string;
+begin
+  Result:='';
+  if Stack=nil then Exit;
+  var Front:=Stack.GetValue<string>('front');
+  for var Member in Stack.GetValue<TJSONArray>('members') do begin
+    var ID:=Member.Value;
+    if not ValidID(ID) or not TFile.Exists(TPath.Combine(TPath.Combine(Directory,ID),'note.json')) then Continue;
+    if ID=Front then Exit(ID);
+    if Result='' then Result:=ID;
+  end;
+end;
+
+function TStickyNotes.IsStackFront(const ID:string):Boolean;
+begin
+  TMonitor.Enter(FLock);
+  try
+    var Stacks:=ReadStacks;
+    try
+      var Front:=StackFront(FindStack(Stacks,ID),FRoot);
+      Result:=(Front='') or (Front=ID);
+    finally Stacks.Free;end;
+  finally TMonitor.Exit(FLock);end;
+end;
+
+function TStickyNotes.ActivateStack(const ID,Source:string):string;
+begin
+  TMonitor.Enter(FLock);
+  try
+    var Stacks:=ReadStacks;
+    try
+      var Stack:=FindStack(Stacks,ID);
+      if (Source<>'') and ((Stack=nil) or (FindStack(Stacks,Source)<>Stack)) then
+        raise EStickyConflict.Create('sticky_stack_invalid');
+      Result:=StackFront(Stack,FRoot);
+      if (Stack<>nil) and (Result<>ID) then begin
+        SetValue(Stack,'front',TJSONString.Create(ID));
+        WriteStacks(Stacks);
+      end;
+    finally Stacks.Free;end;
+  finally TMonitor.Exit(FLock);end;
+end;
+
+function TStickyNotes.StackView(const ID:string):TJSONObject;
+begin
+  Result:=nil;
+  TMonitor.Enter(FLock);
+  try
+    var Stacks:=ReadStacks;
+    try
+      var Stack:=FindStack(Stacks,ID);
+      if Stack=nil then Exit;
+      var Members:=TJSONArray.Create;
+      try
+        for var Member in Stack.GetValue<TJSONArray>('members') do begin
+          var NoteID:=Member.Value;
+          if not ValidID(NoteID) then Continue;
+          var Preview:TJSONObject;
+          if not FStackPreviews.TryGetValue(NoteID,Preview) then begin
+            if not TFile.Exists(TPath.Combine(Folder(NoteID),'note.json')) then Continue;
+            var Doc:=ReadDocument(NoteID);
+            try
+              Preview:=TJSONObject.Create.AddPair('id',NoteID)
+                .AddPair('title',Doc.GetValue<string>('title','')).AddPair('color',Doc.GetValue<string>('color','cream'))
+                .AddPair('preview',Copy(Doc.GetValue<string>('content',''),1,120));
+              FStackPreviews.Add(NoteID,Preview);
+            finally Doc.Free;end;
+          end;
+          Members.AddElement(Preview.Clone as TJSONObject);
+        end;
+        if Members.Count<2 then Exit;
+        Result:=TJSONObject.Create.AddPair('front',StackFront(Stack,FRoot))
+          .AddPair('fanned',TJSONBool.Create(Stack.GetValue<Boolean>('fanned',False)))
+          .AddPair('number',TJSONNumber.Create(Stack.GetValue<Integer>('number'))).AddPair('members',Members);
+        Members:=nil;
+      finally Members.Free;end;
+    finally Stacks.Free;end;
+  finally TMonitor.Exit(FLock);end;
+end;
+
+procedure TStickyNotes.SetStackFan(const ID:string;Fanned:Boolean);
+begin
+  TMonitor.Enter(FLock);
+  try
+    var Stacks:=ReadStacks;
+    try
+      var Stack:=FindStack(Stacks,ID);
+      if (Stack=nil) or (StackFront(Stack,FRoot)<>ID) then raise EStickyConflict.Create('sticky_stack_invalid');
+      SetValue(Stack,'fanned',TJSONBool.Create(Fanned));
+      WriteStacks(Stacks);
+    finally Stacks.Free;end;
+  finally TMonitor.Exit(FLock);end;
+end;
+
+procedure TStickyNotes.ChangeStacks(const IDs:TArray<string>;Join:Boolean);
+begin
+  if (Length(IDs)=0) or (Join and (Length(IDs)<2)) then raise EStickyConflict.Create('sticky_stack_invalid');
+  TMonitor.Enter(FLock);
+  try
+    var Stacks:=ReadStacks;
+    try
+      if Join then begin
+        var Group:=TJSONObject.Create;
+        try
+          var Members:=TJSONArray.Create;
+          Group.AddPair('members',Members);
+          var Front:=IDs[0];
+          var FoundVisible:=False;
+          for var ID in IDs do begin
+            if (FindStack(Stacks,ID)<>nil) or MatchStr(ID,Copy(IDs,0,Members.Count)) then
+              raise EStickyConflict.Create('sticky_stack_invalid');
+            var Doc:=ReadDocument(ID);
+            try
+              if not FoundVisible and Doc.GetValue<Boolean>('visible',False) then begin
+                Front:=ID;
+                FoundVisible:=True;
+              end;
+              Members.Add(ID);
+            finally Doc.Free;end;
+          end;
+          Group.AddPair('front',Front);
+          Group.AddPair('fanned',TJSONBool.Create(False));
+          Stacks.AddElement(Group);
+          Group:=nil;
+        finally Group.Free;end;
+      end else begin
+        for var I:=Stacks.Count-1 downto 0 do begin
+          var Group:=Stacks.Items[I] as TJSONObject;
+          var Members:=Group.GetValue<TJSONArray>('members');
+          for var J:=Members.Count-1 downto 0 do begin
+            var ID:=Members.Items[J].Value;
+            if MatchStr(ID,IDs) or not ValidID(ID) or not TFile.Exists(TPath.Combine(Folder(ID),'note.json')) then
+              Members.Remove(J).Free;
+          end;
+          if Members.Count<2 then Stacks.Remove(I).Free
+          else SetValue(Group,'front',TJSONString.Create(StackFront(Group,FRoot)));
+        end;
+      end;
+      WriteStacks(Stacks);
+    finally Stacks.Free;end;
+  finally TMonitor.Exit(FLock);end;
+end;
+
+procedure TStickyNotes.DropIntoStack(const Target,Source:string;ExpectedTarget,ExpectedSource:Integer);
+begin
+  if Target=Source then raise EStickyConflict.Create('sticky_stack_invalid');
+  TMonitor.Enter(FLock);
+  try
+    var Stacks:=ReadStacks;
+    try
+      var TargetGroup:=FindStack(Stacks,Target);
+      var SourceGroup:=FindStack(Stacks,Source);
+      var TargetCount:=1;
+      var SourceCount:=1;
+      if TargetGroup<>nil then TargetCount:=TargetGroup.GetValue<TJSONArray>('members').Count;
+      if SourceGroup<>nil then SourceCount:=SourceGroup.GetValue<TJSONArray>('members').Count;
+      if ((ExpectedTarget>0) and (TargetCount<>ExpectedTarget)) or
+        ((ExpectedSource>0) and (SourceCount<>ExpectedSource)) then raise EStickyConflict.Create('sticky_stack_invalid');
+      if TargetGroup=nil then begin
+        if SourceGroup<>nil then raise EStickyConflict.Create('sticky_stack_invalid');
+        ChangeStacks([Target,Source],True);
+        Exit;
+      end;
+      if (TargetGroup=SourceGroup) or (StackFront(TargetGroup,FRoot)<>Target) or
+        ((SourceGroup<>nil) and (StackFront(SourceGroup,FRoot)<>Source)) then
+        raise EStickyConflict.Create('sticky_stack_invalid');
+      var TargetMembers:=TargetGroup.GetValue<TJSONArray>('members');
+      if SourceGroup=nil then begin
+        ReadDocument(Source).Free;
+        TargetMembers.Add(Source);
+      end else begin
+        for var Member in SourceGroup.GetValue<TJSONArray>('members') do begin
+          ReadDocument(Member.Value).Free;
+          TargetMembers.Add(Member.Value);
+        end;
+        for var I:=0 to Stacks.Count-1 do
+          if Stacks.Items[I]=SourceGroup then begin Stacks.Remove(I).Free;Break;end;
+      end;
+      WriteStacks(Stacks);
+    finally Stacks.Free;end;
+  finally TMonitor.Exit(FLock);end;
+end;
+
+procedure TStickyNotes.DetachStackMember(const Front,Member:string);
+begin
+  TMonitor.Enter(FLock);
+  try
+    var Stacks:=ReadStacks;
+    try
+      var Group:=FindStack(Stacks,Front);
+      if (Group=nil) or (FindStack(Stacks,Member)<>Group) or (StackFront(Group,FRoot)<>Front) then
+        raise EStickyConflict.Create('sticky_stack_invalid');
+      ChangeStacks([Member],False);
+    finally Stacks.Free;end;
+  finally TMonitor.Exit(FLock);end;
+end;
+
+procedure TStickyNotes.ReorderStackMember(const Front,Member,BeforeMember:string);
+begin
+  TMonitor.Enter(FLock);
+  try
+    var Stacks:=ReadStacks;
+    try
+      var Group:=FindStack(Stacks,Front);
+      if (Group=nil) or (StackFront(Group,FRoot)<>Front) or (FindStack(Stacks,Member)<>Group) or
+        ((BeforeMember<>'') and (FindStack(Stacks,BeforeMember)<>Group)) then
+        raise EStickyConflict.Create('sticky_stack_invalid');
+      if Member=BeforeMember then Exit;
+      var Members:=Group.GetValue<TJSONArray>('members');
+      var Ordered:=TJSONArray.Create;
+      try
+        for var Entry in Members do begin
+          if Entry.Value=BeforeMember then Ordered.Add(Member);
+          if Entry.Value<>Member then Ordered.Add(Entry.Value);
+        end;
+        if BeforeMember='' then Ordered.Add(Member);
+        if Ordered.ToJSON=Members.ToJSON then Exit;
+        SetValue(Group,'members',Ordered);
+        Ordered:=nil;
+        WriteStacks(Stacks);
+      finally Ordered.Free;end;
+    finally Stacks.Free;end;
+  finally TMonitor.Exit(FLock);end;
+end;
+
 procedure TStickyNotes.RequireUnlocked(Doc:TJSONObject);
 begin
   if Doc.GetValue<Boolean>('isLocked',False) then raise ENoteLocked.Create('note_locked');
@@ -141,7 +445,8 @@ begin
   SetValue(Doc,'y',TJSONNumber.Create(OriginY+OffsetY));
 end;
 
-procedure TStickyNotes.ResetPlacement(const ID:string; X,Y,WorkWidth,WorkHeight:Integer);
+procedure TStickyNotes.ResetPlacement(const ID:string; X,Y,WorkWidth,WorkHeight:Integer;
+  const AtDrop:Boolean;DropX,DropY:Integer);
 var Doc:TJSONObject; Width,Height:Integer;
 begin
   TMonitor.Enter(FLock);
@@ -154,13 +459,23 @@ begin
         Width:=Doc.GetValue<Integer>('expandedWidth',420);
       if Doc.GetValue<Boolean>('collapsed',False) then
         Height:=Doc.GetValue<Integer>('expandedHeight',480);
+      if AtDrop then begin
+        Width:=Min(Width,WorkWidth);
+        Height:=Min(Height,WorkHeight);
+      end;
       SetValue(Doc,'width',TJSONNumber.Create(Width));
       SetValue(Doc,'height',TJSONNumber.Create(Height));
       SetValue(Doc,'collapsed',TJSONBool.Create(False));
       SetValue(Doc,'compactView',TJSONNumber.Create(0));
       SetValue(Doc,'visible',TJSONBool.Create(True));
       SetValue(Doc,'ghost',TJSONBool.Create(False));
-      PlaceNew(Doc,ID,X,Y,WorkWidth,WorkHeight);
+      if AtDrop then begin
+{$IFDEF MACOS}
+        Dec(DropY,Height);
+{$ENDIF}
+        SetValue(Doc,'x',TJSONNumber.Create(EnsureRange(DropX,X,X+WorkWidth-Width)));
+        SetValue(Doc,'y',TJSONNumber.Create(EnsureRange(DropY,Y,Y+WorkHeight-Height)));
+      end else PlaceNew(Doc,ID,X,Y,WorkWidth,WorkHeight);
       WriteDocument(ID,Doc);
     finally Doc.Free;end;
   finally TMonitor.Exit(FLock);end;
@@ -399,23 +714,37 @@ end;
 
 function TStickyNotes.Get(const ID:string):TJSONObject;
 begin TMonitor.Enter(FLock);try Result:=ReadDocument(ID);finally TMonitor.Exit(FLock);end;end;
-function TStickyNotes.List:TJSONArray;
+function TStickyNotes.List(IncludeSources:Boolean):TJSONArray;
 var ID:string;Doc:TJSONObject;
 begin
   Result:=TJSONArray.Create;TMonitor.Enter(FLock);
   try
+    var Stacks:=ReadStacks;
+    try
     for var Path in TDirectory.GetDirectories(FRoot) do begin
       ID:=ExtractFileName(Path);if not ValidID(ID) then Continue;
       Doc:=nil;
       try
         Doc:=ReadDocument(ID);
         Result.AddElement(TJSONObject.Create.AddPair('id',ID).AddPair('title',Doc.GetValue<string>('title')).AddPair('color',Doc.GetValue<string>('color'))
-          .AddPair('ghost',TJSONBool.Create(Doc.GetValue<Boolean>('ghost',False))).AddPair('opacity',TJSONNumber.Create(Doc.GetValue<Integer>('opacity',100))).AddPair('policy',Policy(ID)).AddPair('closedUtc',Doc.GetValue<string>('closedUtc','')).AddPair('visible',TJSONBool.Create(Doc.GetValue<Boolean>('visible'))).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('compactView',TJSONNumber.Create(Doc.GetValue<Integer>('compactView',0))).AddPair('preview',Copy(Doc.GetValue<string>('content'),1,160)));
+          .AddPair('ghost',TJSONBool.Create(Doc.GetValue<Boolean>('ghost',False))).AddPair('opacity',TJSONNumber.Create(Doc.GetValue<Integer>('opacity',100))).AddPair('policy',PolicyFromDocument(Doc)).AddPair('closedUtc',Doc.GetValue<string>('closedUtc','')).AddPair('visible',TJSONBool.Create(Doc.GetValue<Boolean>('visible'))).AddPair('collapsed',TJSONBool.Create(Doc.GetValue<Boolean>('collapsed',False))).AddPair('compactView',TJSONNumber.Create(Doc.GetValue<Integer>('compactView',0))).AddPair('preview',Copy(Doc.GetValue<string>('content'),1,160)));
+        var Item:=Result.Items[Result.Count-1] as TJSONObject;
+        if IncludeSources then Item.AddPair('sourceMailId',Doc.GetValue<string>('sourceMailId',''));
+        var Stack:=FindStack(Stacks,ID);
+        if Stack<>nil then begin
+          var Members:=Stack.GetValue<TJSONArray>('members');
+          for var Index:=0 to Members.Count-1 do
+            if Members.Items[Index].Value=ID then begin Item.AddPair('stackIndex',TJSONNumber.Create(Index));Break;end;
+          Item.AddPair('stackSize',TJSONNumber.Create(Stack.GetValue<TJSONArray>('members').Count));
+          Item.AddPair('stackNumber',TJSONNumber.Create(Stack.GetValue<Integer>('number')));
+          Item.AddPair('stackFront',TJSONBool.Create(StackFront(Stack,FRoot)=ID));
+        end;
       except
         Result.AddElement(TJSONObject.Create.AddPair('id',ID).AddPair('title',RSStickyNotesHaftnotizKannNichtGelesenWerden2).AddPair('color','gray').AddPair('visible',TJSONBool.Create(False)).AddPair('preview',RSStickyNotesDieDateiIstBeschaedigtAndereHaftnotizen));
       end;
       Doc.Free;
     end;
+    finally Stacks.Free;end;
   finally TMonitor.Exit(FLock);end;
 end;
 function TStickyNotes.Save(const ID:string;Payload:TJSONObject):TJSONObject;
@@ -449,14 +778,20 @@ begin
     finally Doc.Free;end;
   finally TMonitor.Exit(FLock);end;
 end;
-function TStickyNotes.Policy(const ID:string):TJSONObject;
-var D:TJSONObject;R:TJSONValue;
+class function TStickyNotes.PolicyFromDocument(Doc:TJSONObject):TJSONObject;
+var Rule:TJSONValue;
 begin
-  D:=Get(ID);try
-    R:=D.GetValue('context');if R=nil then R:=TJSONObject.Create.AddPair('enabled',TJSONBool.Create(False)).AddPair('foregroundOnly',TJSONBool.Create(True)) else R:=R.Clone as TJSONValue;
-    Result:=TJSONObject.Create.AddPair('context',R).AddPair('reminderUtc',D.GetValue<string>('reminderUtc',''))
-      .AddPair('reminderNotifiedUtc',D.GetValue<string>('reminderNotifiedUtc',''));
-  finally D.Free;end;
+  Rule:=Doc.GetValue('context');
+  if Rule=nil then Rule:=TJSONObject.Create.AddPair('enabled',TJSONBool.Create(False)).AddPair('foregroundOnly',TJSONBool.Create(True))
+  else Rule:=Rule.Clone as TJSONValue;
+  Result:=TJSONObject.Create.AddPair('context',Rule).AddPair('reminderUtc',Doc.GetValue<string>('reminderUtc',''))
+    .AddPair('reminderNotifiedUtc',Doc.GetValue<string>('reminderNotifiedUtc',''));
+end;
+
+function TStickyNotes.Policy(const ID:string):TJSONObject;
+begin
+  var Doc:=Get(ID);
+  try Result:=PolicyFromDocument(Doc);finally Doc.Free;end;
 end;
 procedure TStickyNotes.SetContext(const ID:string;Rule:TJSONObject);
 var D,C:TJSONObject;
@@ -522,7 +857,7 @@ procedure TStickyNotes.Collapse(const ID:string;Collapsed:Boolean;HeaderHeight,X
 var Doc:TJSONObject;NewHeight,NewWidth,ExpandedHeight,ExpandedWidth,OldCompact:Integer;WasCollapsed:Boolean;
 begin
   if (HeaderHeight<32) or (HeaderHeight>120) or (Height<32) or
-     (CompactView<0) or (CompactView>2) or ((CompactView>0) and not Collapsed) then
+     (CompactView<0) or (CompactView>3) or ((CompactView>0) and not Collapsed) then
     raise Exception.Create(RSStickyNotesUngueltigeHaftnotizgroesse);
   TMonitor.Enter(FLock);
   try
@@ -553,6 +888,7 @@ begin
           SetValue(Doc,'reducedSquare',TJSONBool.Create(True));
         end;
         2: begin NewWidth:=44;NewHeight:=44;end;
+        3: begin NewWidth:=144;NewHeight:=130;end;
       else NewHeight:=HeaderHeight;
       end;
       if TopAnchored then Y:=Y+Height-NewHeight;
@@ -598,7 +934,11 @@ procedure TStickyNotes.Delete(const ID:string);
 var Trash:string;
 begin TMonitor.Enter(FLock);try
   var Doc:=ReadDocument(ID);try RememberTransfer(Doc);finally Doc.Free;end;
-  Trash:=TPath.Combine(FRoot,'.deleted-'+NewID);TDirectory.Move(Folder(ID),Trash);Inc(FBacklinksRevision);
+  var Stacks:=ReadStacks;
+  try
+    if FindStack(Stacks,ID)<>nil then ChangeStacks([ID],False);
+  finally Stacks.Free;end;
+  Trash:=TPath.Combine(FRoot,'.deleted-'+NewID);TDirectory.Move(Folder(ID),Trash);FStackPreviews.Remove(ID);Inc(FBacklinksRevision);
   try TDirectory.Delete(Trash,True);except { The committed deletion remains hidden even if cleanup is delayed. }end;
 finally TMonitor.Exit(FLock);end;end;
 
@@ -608,9 +948,26 @@ begin
   if not TDirectory.Exists(Directory) then raise Exception.Create(AgentText('Die MailNotes-Sicherung ist unvollständig oder beschädigt.'));
   for var FileName in TDirectory.GetFiles(Directory,'*',TSearchOption.soAllDirectories) do begin
     Relative:=FileName.Substring(Length(IncludeTrailingPathDelimiter(Directory))).Replace(PathDelim,'/');
+    if Relative='stacks.json' then Continue;
     if not TRegEx.IsMatch(Relative,'\A[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}/(?:note\.json|images/[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}|files/[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}(?:\.[a-zA-Z0-9]{1,20})?)\z') then
       raise Exception.Create(AgentText('Die MailNotes-Sicherung ist unvollständig oder beschädigt.'));
   end;
+  var Stacks:=LoadStacks(Directory);
+  var Seen:=TDictionary<string,Boolean>.Create;
+  try
+    for var Stack in Stacks do begin
+      var Members:=Stack.GetValue<TJSONArray>('members');
+      if (Members.Count<2) or (FindStack(Stacks,Stack.GetValue<string>('front'))<>Stack) then
+        raise EStickyConflict.Create('sticky_stack_invalid');
+      for var Member in Members do begin
+        ID:=Member.Value;
+        if not ValidID(ID) or Seen.ContainsKey(ID) or
+          not TFile.Exists(TPath.Combine(TPath.Combine(Directory,ID),'note.json')) then
+          raise EStickyConflict.Create('sticky_stack_invalid');
+        Seen.Add(ID,True);
+      end;
+    end;
+  finally Seen.Free;Stacks.Free;end;
   for var FolderName in TDirectory.GetDirectories(Directory) do begin
     ID:=ExtractFileName(FolderName);if not ValidID(ID) then raise Exception.Create(AgentText('Die MailNotes-Sicherung ist unvollständig oder beschädigt.'));
     Value:=TJSONObject.ParseJSONValue(TFile.ReadAllText(TPath.Combine(FolderName,'note.json'),TEncoding.UTF8));
@@ -669,6 +1026,8 @@ begin
         end;
       finally Doc.Free;end;
     end;
+    var StackFile:=TPath.Combine(FRoot,'stacks.json');
+    if TFile.Exists(StackFile) then TFile.Copy(StackFile,TPath.Combine(Directory,'stacks.json'),False);
     ValidateSnapshot(Directory);
   finally TMonitor.Exit(FLock);end;
 end;
@@ -716,6 +1075,8 @@ begin
         end;
       finally Doc.Free;end;
     end;
+    var StackFile:=TPath.Combine(FRoot,'stacks.json');
+    if TFile.Exists(StackFile) then Text.Append(THashSHA2.GetHashStringFromFile(StackFile));
     Result:=THashSHA2.GetHashString(Text.ToString);
   finally Text.Free;TMonitor.Exit(FLock);end;
 end;
@@ -739,7 +1100,7 @@ begin
       end;
       TDirectory.Move(FRoot,Original);Moved:=True;
       TDirectory.Move(Stage,FRoot);Swapped:=True;
-      ApplyDatabase;Inc(FBacklinksRevision);
+      ApplyDatabase;FStackPreviews.Clear;Inc(FBacklinksRevision);
     except
       if Swapped then TDirectory.Move(FRoot,Stage);
       if Moved then TDirectory.Move(Original,FRoot);

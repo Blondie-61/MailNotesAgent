@@ -18,6 +18,8 @@ type
     class function CompareVersions(const AVersion1, AVersion2: string): Integer; static;
   end;
 
+function AISupportCredit:string;
+
 implementation
 
 uses uLanguageSettings
@@ -93,7 +95,7 @@ begin
     ]
   );
 {$ELSE}
-  Result := '1.8.0.3';
+  Result := '1.8.0.28';
 {$ENDIF}
 end;
 
@@ -183,6 +185,13 @@ begin
   end;
 
   Result := 0;
+end;
+
+function AISupportCredit:string;
+begin
+  if TLanguageSettings.ActiveLanguage='en' then Exit('Supported by AI');
+  if TLanguageSettings.ActiveLanguage='nl' then Exit('Ondersteund door AI');
+  Result:='unterstützt von KI';
 end;
 
 end.

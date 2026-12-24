@@ -309,6 +309,14 @@ begin
   if Result = '' then Result := RSStickyNote;
 end;
 
+function StickyStackMenuNumber(Number:Integer):string;
+begin
+  if Number<=20 then Exit(Char($2460+Number-1));
+  if Number<=35 then Exit(Char($3251+Number-21));
+  if Number<=50 then Exit(Char($32B1+Number-36));
+  Result:='('+Number.ToString+')';
+end;
+
 procedure StickyMenuText(Note:TJSONValue;out Caption,HintText:string);
 const Days:array[0..2,1..7] of string=(('So.','Mo.','Di.','Mi.','Do.','Fr.','Sa.'),('Sun','Mon','Tue','Wed','Thu','Fri','Sat'),('zo','ma','di','wo','do','vr','za'));
 var LanguageIndex:Integer;
@@ -384,6 +392,8 @@ begin
 {$ELSE}Item:=TNSMenuItem.Wrap(TNSMenuItem.Alloc.initWithTitle(StrToNSStr(RSNoStickyNotes),nil,StrToNSStr('')));Item.setEnabled(False);FStickyMenu.addItem(Item);Item.release;{$ENDIF}
     end else for var Note in OrderedNotes do begin
       StickyMenuText(Note,Caption,HintText);ID:=Note.GetValue<string>('id');
+      var StackNumber:=Note.GetValue<Integer>('stackNumber',0);
+      if StackNumber>0 then Caption:=StickyStackMenuNumber(StackNumber)+' '+Caption;
 {$IFDEF MSWINDOWS}
       if Length(FStickyMenuIDs)>=5000 then Break;Flags:=MF_STRING;if Note.GetValue<Boolean>('visible',False) then Flags:=Flags or MF_CHECKED;
       AppendMenu(FStickyMenu,Flags,30000+Length(FStickyMenuIDs),PChar(Caption.Replace('&','&&')));
@@ -2506,6 +2516,10 @@ begin
     VersionLabel.release;
 
     VersionLabel := NewLabel('Idea & written by Gerhard Waldhelm  © Copyright 2026', 24, 324, 570, 20);
+    ContentView.addSubview(VersionLabel);
+    VersionLabel.release;
+
+    VersionLabel := NewLabel(AISupportCredit, 24, 304, 570, 20);
     ContentView.addSubview(VersionLabel);
     VersionLabel.release;
 

@@ -29,6 +29,8 @@ type
     class function TlsPrivateKeyFile: string; static;
     class function BundledDatabaseFile: string; static;
     class procedure EnsureDataDirectory; static;
+    class function SkipStackConfirmation(Detach:Boolean):Boolean;static;
+    class procedure SetSkipStackConfirmation(Detach,Skip:Boolean);static;
   end;
 
 implementation
@@ -296,6 +298,24 @@ end;
 class procedure TAppPaths.EnsureDataDirectory;
 begin
   TDirectory.CreateDirectory(DataDirectory);
+end;
+
+function StackConfirmationKey(Detach:Boolean):string;
+begin
+  if Detach then Result:='SkipDetachConfirmation' else Result:='SkipJoinConfirmation';
+end;
+
+class function TAppPaths.SkipStackConfirmation(Detach:Boolean):Boolean;
+begin
+  var Ini:=TIniFile.Create(ConfigFile);
+  try Result:=Ini.ReadBool('StickyStacks',StackConfirmationKey(Detach),False);finally Ini.Free;end;
+end;
+
+class procedure TAppPaths.SetSkipStackConfirmation(Detach,Skip:Boolean);
+begin
+  EnsureDataDirectory;
+  var Ini:=TIniFile.Create(ConfigFile);
+  try Ini.WriteBool('StickyStacks',StackConfirmationKey(Detach),Skip);finally Ini.Free;end;
 end;
 
 end.

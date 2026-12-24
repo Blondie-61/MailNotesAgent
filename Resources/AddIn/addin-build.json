@@ -2,8 +2,12 @@
   "version": 1,
   "files": [
     {
-      "path": "646d5f74006f2c82f598.css",
-      "sha256": "0f8d0777b54e9c87656c23566597fbd229dfe3dcd28aedc0a4f7c4b854f2bb60"
+      "path": "010c5415bc35a778cb8e.css",
+      "sha256": "21d21209128d3ff5003092e434cef90abf832790ba07a4c143bd72acd62a746a"
+    },
+    {
+      "path": "assets/divorce.svg",
+      "sha256": "3a8fa883704a25c04572b473ed9b2a9c7dd6e029a084bf03fb41a86624a1fc1b"
     },
     {
       "path": "assets/icon-128.png",
@@ -38,6 +42,18 @@
       "sha256": "c78a578f16d488e3a9d8c675fcf27173daa1b9754db0fbd0f36df2b42b1f55c6"
     },
     {
+      "path": "assets/stack-detach-cursor.png",
+      "sha256": "b4beb8f2190450ea19b91158caa417134bc408e0ea2451d712f1b35f101fe933"
+    },
+    {
+      "path": "assets/stack-join-cursor.cur",
+      "sha256": "2641d803699b088cfe4d07b9adfcb34a3eea01b20c56986938b0d18bbb56f8e0"
+    },
+    {
+      "path": "assets/stack-join-cursor.png",
+      "sha256": "2db98b4ad597d814287349c06ef46fc4b23bed3534dcca87c838f612a157b325"
+    },
+    {
       "path": "commands.html",
       "sha256": "fe26a59ffb1d4e73a4e4896aefed714b8dd50015532e44938738136a33b3661f"
     },
@@ -55,32 +71,32 @@
     },
     {
       "path": "editor.html",
-      "sha256": "8a14b3fe6b9151098421d6719aaad0fe81bade5c9a6bb6d4e71a3b78b0ea3fc5"
+      "sha256": "9fe462b6d9fb15aeec9f2b6c555aedff9f7c9381a4942c6e145fc6f73235a86f"
     },
     {
       "path": "manifest.xml",
-      "sha256": "3585aa649e13164c7990d9a8806c049fddc94fb3964104b613810bd50d0ebc17"
+      "sha256": "2ac85eabffda477eaf3642e8a4af790be204091fc6d3a1215df0570eef3e2639"
     },
     {
       "path": "polyfill.js",
-      "sha256": "c0700bbb963d0218926a273d3e14029e710f5830e795d3fe6a6d7371266896b7"
+      "sha256": "d88749d5a1853f2d7a4d9549f6290eb859c0a01da3c2cf094a2728e45e1c8f7e"
     },
     {
       "path": "sticky-manager.html",
-      "sha256": "d21990387a77ddc9a76dfbf3a9c2f709ca0dc32651ae78c69b09787d1694bfe8"
+      "sha256": "841e9de0639a99ab0c696b56f02b073438679fcd8f72517d1e9365429a73c019"
     },
     {
       "path": "sticky-manager.js",
-      "sha256": "85db271ebad7f0d87ce515652d884d1ee5338e67d642213b12a915e0b43963be"
+      "sha256": "8726a0fc8680e877bd084c730c2ea57b957dc831599f899bbfb7f76a4a71016e"
     },
     {
       "path": "taskpane.html",
-      "sha256": "62eca829be047343782eeb5c467b8740ec0e0d5588c6b9e1d4b4614f7a891955"
+      "sha256": "d636f9017ed839c0f10a9f7c0a015c754b0a751af27b170976e970abba06fb7d"
     },
     {
       "path": "taskpane.js",
-      "sha256": "2a963fa6b3dfe875abfc6f11106cc558c9e5fed7e69284bb6e4bd147fed6e119"
+      "sha256": "241d6cb679be186ad21eabb6c7859ca59410b2fdf4e57103f4195557c1ee8fbd"
     }
   ],
-  "buildId": "0b7e95a105c0be5253d321ba4043b94a87f8314c956bdeef3cd67f03444f9c32"
+  "buildId": "db50e3fd984459f3116160109fc420d35b1df041312706166f295787807d6666"
 }
